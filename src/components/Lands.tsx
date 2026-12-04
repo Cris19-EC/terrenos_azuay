@@ -1,0 +1,168 @@
+import { AlertTriangle, ArrowUpRight, Check, Download, GitCompareArrows, Heart, Ruler, Tag, X } from 'lucide-react'
+import { useState, type CSSProperties } from 'react'
+import { copy, parishStyle, rules } from '../config'
+import { integer, meters, nameOrder, number, unit, usd } from '../analysis/format'
+import type { RankedLand } from '../analysis/recommend'
+import type { Land } from '../types'
+import { exportLands } from '../data/csv'
+import { Empty, Location, Pagination, SectionTitle } from './common'
+
+export interface LandActions {
+  favorites: string[]
+  compared: string[]
+  toggleFavorite: (key: string) => void
+  toggleCompare: (key: string) => void
+}
+
+export function LandButtons({ row, actions }: { row: Land; actions: LandActions }) {
+  const saved = actions.favorites.includes(row.key)
+  const compared = actions.compared.includes(row.key)
+  return <div className="land-actions">
+    <button type="button" className="button ghost small" aria-label={'Comparar ID ' + row.id}
+      aria-pressed={compared} disabled={!compared && actions.compared.length >= rules.compareLimit}
+      onClick={() => actions.toggleCompare(row.key)}>
+      {compared ? <Check size={16} aria-hidden="true" /> : <GitCompareArrows size={16} aria-hidden="true" />}
+      {compared ? 'En comparación' : 'Comparar'}
+    </button>
+    <button type="button" className="icon-button favorite" aria-label={(saved ? 'Quitar de favoritos ID ' : 'Guardar favorito ID ') + row.id}
+      aria-pressed={saved} onClick={() => actions.toggleFavorite(row.key)}>
+      <Heart size={18} fill={saved ? 'currentColor' : 'none'} aria-hidden="true" />
+    </button>
+  </div>
+}
+
+export function ListingLink({ row }: { row: Land }) {
+  return row.url ? <a className="text-button listing-link" href={row.url} target="_blank" rel="noreferrer"
+    aria-label={'Abrir anuncio del ID ' + row.id + ' en otra pestaña'}>Ver anuncio <ArrowUpRight size={15} aria-hidden="true" /></a>
+    : <span className="listing-missing">Sin enlace válido</span>
+}
+
+export function LandSpecs({ row }: { row: Land }) {
+  return <div className="land-specs">
+    <div><span><Ruler size={15} aria-hidden="true" /> Superficie</span><strong>{meters(row.area)}</strong></div>
+    <div><span><Tag size={15} aria-hidden="true" /> Precio por m²</span><strong>{unit(row.unitPrice)}</strong></div>
+  </div>
+}
+
+export function LandFeatures({ row }: { row: Land }) {
+  return <ul className="feature-tags" aria-label="Características declaradas">
+    <li data-yes={row.services === 'Sí'}>Servicios · {row.services}</li>
+    <li data-yes={row.sewer === 'Sí'}>Alcantarillado · {row.sewer}</li>
+    <li data-yes={row.topography === 'Plano'}>{row.topography === 'Sin dato' ? 'Topografía · Sin dato' : row.topography}</li>
+  </ul>
+}
+
+function LandCard({ row, actions, rank, flagged, repeated }: {
+  row: Land; actions: LandActions; rank?: RankedLand; flagged: boolean; repeated: boolean
+}) {
+  return <article className="card land-card" style={{ '--parish': parishStyle(row.parish).color } as CSSProperties}
+    data-testid="land-card" data-parish={row.parish} data-id={row.id}>
+    <div className="land-top">
+      <span className={'zone-tag zone-' + row.zone.toLowerCase().split(' ')[0]}>{row.zone}</span>
+      <span className="record-id">ID {row.id}</span>
+    </div>
+    <Location parish={row.parish} />
+    <h3>{usd(row.price)}</h3>
+    <LandSpecs row={row} />
+    <LandFeatures row={row} />
+    {(flagged || repeated) && <p className="audit-label"><AlertTriangle size={14} aria-hidden="true" />
+      {flagged && 'USD/m² atípico'}{flagged && repeated && ' · '}{repeated && 'Posible repetición'}
+    </p>}
+    <div className="land-footer">
+      <ListingLink row={row} />
+      {rank?.score != null && <span className="land-score" title="Puntuación según los requisitos y pesos activos">{number(rank.score)}/100</span>}
+    </div>
+    <LandButtons row={row} actions={actions} />
+  </article>
+}
+
+type Order = 'price-asc' | 'price-desc' | 'area-desc' | 'area-asc' | 'unit-asc' | 'unit-desc' | 'score'
+
+export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKey }: {
+  rows: Land[]; ranking: RankedLand[]; actions: LandActions; flagged: Set<string>; repeated: Set<number>; selectionKey: string
+}) {
+  const [order, setOrder] = useState<Order>('price-asc')
+  const [onlyFavorites, setOnlyFavorites] = useState(false)
+  const [pagination, setPagination] = useState({ key: '', page: 0 })
+  const scores = new Map(ranking.map(row => [row.land.key, row]))
+  const favorites = new Set(actions.favorites)
+  const byOrder: Record<Order, (a: Land, b: Land) => number> = {
+    'price-asc': (a, b) => a.price - b.price,
+    'price-desc': (a, b) => b.price - a.price,
+    'area-desc': (a, b) => b.area - a.area,
+    'area-asc': (a, b) => a.area - b.area,
+    'unit-asc': (a, b) => a.unitPrice - b.unitPrice,
+    'unit-desc': (a, b) => b.unitPrice - a.unitPrice,
+    score: (a, b) => (scores.get(a.key)?.position ?? (scores.get(a.key)?.score != null ? 1 : Infinity))
+      - (scores.get(b.key)?.position ?? (scores.get(b.key)?.score != null ? 1 : Infinity)),
+  }
+  const ordered = rows.filter(row => !onlyFavorites || favorites.has(row.key))
+    .sort((a, b) => byOrder[order](a, b) || nameOrder.compare(a.id, b.id) || a.row - b.row)
+  const last = Math.max(0, Math.ceil(ordered.length / rules.pageSize) - 1)
+  const page = pagination.key === selectionKey ? Math.min(last, pagination.page) : 0
+  const current = ordered.slice(page * rules.pageSize, (page + 1) * rules.pageSize)
+  const resetPage = () => setPagination({ key: selectionKey, page: 0 })
+
+  return <section id="terrenos" aria-labelledby="catalog-title" className="dashboard-section">
+    <SectionTitle id="catalog-title" eyebrow="Anuncios de la base" title={copy.browseTitle}
+      description="Guarda tus favoritos o agrega hasta tres registros a la comparación."
+      action={<button type="button" className="button ghost" onClick={() => exportLands(rows)} disabled={!rows.length}>
+        <Download size={16} aria-hidden="true" /> Exportar filtrados
+      </button>} />
+    <div className="catalog-toolbar">
+      <div><strong>{integer(ordered.length)} registros</strong>{ordered.length > 0 && <small> · Mostrando {page * rules.pageSize + 1}–{page * rules.pageSize + current.length}</small>}</div>
+      <div>
+        <button type="button" className="button ghost small" aria-pressed={onlyFavorites} onClick={() => { setOnlyFavorites(value => !value); resetPage() }}>
+          <Heart size={15} aria-hidden="true" /> Favoritos ({actions.favorites.length})
+        </button>
+        <label>Ordenar por <select value={order} onChange={event => { setOrder(event.target.value as Order); resetPage() }}>
+          <option value="price-asc">Precio: menor primero</option><option value="price-desc">Precio: mayor primero</option>
+          <option value="area-desc">Superficie: mayor primero</option><option value="area-asc">Superficie: menor primero</option>
+          <option value="unit-asc">USD/m²: menor primero</option><option value="unit-desc">USD/m²: mayor primero</option>
+          <option value="score">Puntuación</option>
+        </select></label>
+      </div>
+    </div>
+    {order === 'score' && <p className="catalog-note">Los registros con puntuación aparecen primero. Ajusta los requisitos y los pesos en Recomendaciones.</p>}
+    {current.length ? <div className="land-grid">
+      {current.map(row => <LandCard row={row} key={row.key} actions={actions} rank={scores.get(row.key)}
+        flagged={flagged.has(row.key)} repeated={repeated.has(row.row)} />)}
+    </div> : <div className="card"><Empty title={onlyFavorites ? 'No hay favoritos entre los resultados.' : copy.empty}
+      description={onlyFavorites ? 'Quita ese filtro o guarda un terreno con el corazón.' : copy.emptyHelp} /></div>}
+    {last > 0 && <Pagination page={page} last={last} onChange={value => setPagination({ key: selectionKey, page: value })} />}
+  </section>
+}
+
+const comparisonFields = [
+  { name: 'Parroquia', value: (row: Land) => row.parish },
+  { name: 'Zona del registro', value: (row: Land) => row.zone },
+  { name: 'Precio', value: (row: Land) => usd(row.price) },
+  { name: 'Superficie', value: (row: Land) => meters(row.area) },
+  { name: 'Precio por m²', value: (row: Land) => unit(row.unitPrice) },
+  { name: 'Servicios básicos', value: (row: Land) => row.services },
+  { name: 'Alcantarillado', value: (row: Land) => row.sewer },
+  { name: 'Topografía', value: (row: Land) => row.topography },
+]
+
+export function SideBySide({ rows, toggleCompare }: { rows: Land[]; toggleCompare: (key: string) => void }) {
+  if (!rows.length) return null
+  return <section className="dashboard-section" id="comparacion" aria-labelledby="side-title">
+    <SectionTitle id="side-title" eyebrow={rows.length + ' de ' + rules.compareLimit + ' seleccionados'} title="Comparación lado a lado"
+      description={rows.length === 1 ? 'Agrega otro registro para ver las diferencias.' : 'Consulta el costo y las características de cada registro.'}
+      action={<button type="button" className="button ghost" onClick={() => exportLands(rows, 'terrenos-comparados.csv')}>
+        <Download size={16} aria-hidden="true" /> Exportar terrenos comparados
+      </button>} />
+    <div className="card table-scroll" tabIndex={0} role="region" aria-label="Comparación lado a lado">
+      <table aria-label="Terrenos seleccionados">
+        <thead><tr><th scope="col">Característica</th>{rows.map(row => <th scope="col" key={row.key}>
+          <div className="compare-heading"><strong>ID {row.id}</strong><button type="button" className="icon-button" onClick={() => toggleCompare(row.key)}
+            aria-label={'Quitar ID ' + row.id + ' de la comparación'}><X size={15} aria-hidden="true" /></button></div>
+        </th>)}</tr></thead>
+        <tbody>
+          {comparisonFields.map(field => <tr key={field.name}><th scope="row">{field.name}</th>{rows.map(row => <td key={row.key}>{field.value(row)}</td>)}</tr>)}
+          <tr><th scope="row">Publicación</th>{rows.map(row => <td key={row.key}><ListingLink row={row} /></td>)}</tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+}
