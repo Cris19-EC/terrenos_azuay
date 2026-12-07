@@ -9,16 +9,17 @@ const zoneOptions: Zone[] = ['Rural', 'Urbano', 'Sin dato']
 const declarations: Declaration[] = ['Sí', 'No', 'Sin dato']
 const topographies: Topography[] = ['Plano', 'Irregular', 'Sin dato']
 
-export function FilterPanel({ filters, setFilters, parishes, sizes, reset }: {
+export function FilterPanel({ filters, setFilters, parishes, sizes, reset, id = 'filtros' }: {
   filters: Filters
   setFilters: (update: Partial<Filters>) => void
   parishes: string[]
   sizes: Record<RangeKey, [number, number]>
   reset: () => void
+  id?: string
 }) {
-  return <aside className="card filter-panel" id="filtros" aria-labelledby="filters-title">
+  return <aside className="card filter-panel" id={id} aria-labelledby={id + '-title'}>
     <div className="card-heading">
-      <h3 id="filters-title"><Filter size={17} aria-hidden="true" /> Filtros</h3>
+      <h3 id={id + '-title'}><Filter size={17} aria-hidden="true" /> Filtros</h3>
       <button type="button" onClick={reset} className="text-button"><RotateCcw size={13} aria-hidden="true" /> Limpiar filtros</button>
     </div>
     <div className="filter-body">

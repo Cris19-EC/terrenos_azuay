@@ -5,7 +5,7 @@ import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson'
 import { copy, keyOf, mapColors, mapSources, parishStyle } from '../config'
 import { number, unit } from '../analysis/format'
 import type { ParishSummary } from '../analysis/statistics'
-import { DataTable, Details, Dot } from './common'
+import { ChartConclusion, DataTable, Details, Dot } from './common'
 
 type ParishProperties = { name: string; canton: string; source: keyof typeof mapSources }
 type ParishCollection = FeatureCollection<Polygon | MultiPolygon, ParishProperties>
@@ -66,6 +66,10 @@ export function ParishMap({ geo, error, options, allSummaries, summaries, select
   const value = (summary?: ParishSummary) => mode === 'count' ? summary?.count ?? 0 : summary?.unit.median ?? null
   const max = Math.max(0, ...summaries.map(group => value(group) ?? 0))
   const legend = mode === 'parish' ? null : mapColors[mode]
+  const withRecords = summaries.filter(group => group.count > 0)
+  const total = withRecords.reduce((sum, group) => sum + group.count, 0)
+  const maxCount = Math.max(0, ...withRecords.map(group => group.count))
+  const leading = withRecords.filter(group => group.count === maxCount)
 
   function fill(name: string) {
     const summary = byName.get(name)
@@ -161,6 +165,10 @@ export function ParishMap({ geo, error, options, allSummaries, summaries, select
     </div>
     {view === 'cuenca' && <p className="map-note">Santa Isabel se muestra en las vistas Zona de estudio y Azuay completo.</p>}
     {geo && missing.length > 0 && <p className="map-note">Sin geometría disponible: {missing.join(', ')}. Siguen disponibles en los filtros y las comparaciones.</p>}
+    <ChartConclusion>{!total ? 'Los filtros actuales dejan el mapa sin registros para comparar.'
+      : mode === 'unitPrice' ? `La mediana más alta de la selección es ${unit(max)}. Consulta la cantidad de registros de cada parroquia al comparar sus precios.`
+        : leading.length > 1 ? `${leading.map(group => group.name).join(', ')} tienen el recuento más alto, con ${number(leading[0].count)} registros cada una.`
+          : `${leading[0].name} reúne ${number(leading[0].count)} de los ${number(total)} registros de la selección.`}</ChartConclusion>
     <div className="map-foot">
       <span>Límites referenciales · Sin coordenadas de lotes</span>
       <Details title="Fuentes y datos del mapa">

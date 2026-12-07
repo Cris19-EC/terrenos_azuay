@@ -2,10 +2,11 @@ import { scaleLinear } from 'd3-scale'
 import { ChartNoAxesCombined, CircleHelp, Diamond, Layers3 } from 'lucide-react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { copy, parishStyle, rules } from '../config'
-import { compact, integer, meters, number, percent, unit, usd } from '../analysis/format'
+import { compact, integer, meters, number, percent, statistic, unit, usd } from '../analysis/format'
+import { correlate, pearsonDescription } from '../analysis/regression'
 import { proportions, quantile, sorted, type OutlierReport, type ParishSummary } from '../analysis/statistics'
 import type { Land } from '../types'
-import { DataTable, Details, Dot, Empty, SectionTitle } from './common'
+import { ChartConclusion, DataTable, Details, Dot, Empty, SectionTitle } from './common'
 
 function ChartCard({ title, help, children, className }: { title: string; help: string; children: ReactNode; className?: string }) {
   return <figure className={'card chart-card ' + (className ?? '')}>
@@ -25,6 +26,10 @@ function BoxChart({ groups, outliers, selected, toggleParish }: {
   const max = Math.max(1, ...groups.map(group => group.unit.max ?? 0))
   const scale = scaleLinear([0, max], [left, right]).nice(6)
   const active = groups.find(group => group.name === hover)
+  const comparable = groups.flatMap(group => group.count >= rules.minimumGroup && group.unit.median !== null
+    ? [{ ...group, median: group.unit.median }] : []).sort((a, b) => a.median - b.median)
+  const lowest = comparable[0]
+  const highest = comparable.at(-1)
   const cells = [
     { label: 'Parroquia', render: (row: ParishSummary) => row.name },
     { label: 'n', render: (row: ParishSummary) => integer(row.count) },
@@ -80,6 +85,12 @@ function BoxChart({ groups, outliers, selected, toggleParish }: {
       <strong>{active.name}</strong> · n = {active.count} · Q1 {number(active.unit.q1)} · Mediana {number(active.unit.median)} · Q3 {number(active.unit.q3)} USD/m²
     </> : <><Diamond size={13} aria-hidden="true" /> Rombo: valor atípico marcado para revisión.</>}</div>
     <p className="chart-help"><CircleHelp size={15} aria-hidden="true" /> La caja contiene el 50 % central. La raya interior es la mediana y los extremos de la línea son el mínimo y el máximo.</p>
+    <ChartConclusion>{lowest && highest && comparable.length > 1
+      ? lowest.median === highest.median
+        ? `Las ${comparable.length} parroquias con al menos ${rules.minimumGroup} registros comparten una mediana de ${unit(lowest.median)}.`
+        : `Entre las parroquias con al menos ${rules.minimumGroup} registros, las medianas van de ${unit(lowest.median)} en ${lowest.name} (${lowest.count}) a ${unit(highest.median)} en ${highest.name} (${highest.count}).`
+      : lowest ? `${lowest.name} tiene una mediana de ${unit(lowest.median)} con ${lowest.count} registros. Para comparar parroquias se requieren al menos ${rules.minimumGroup} registros en cada una.`
+        : `Las parroquias visibles tienen menos de ${rules.minimumGroup} registros cada una. Amplía los filtros para comparar sus medianas.`}</ChartConclusion>
     <Details title="Ver tabla de cuartiles y dispersión">
       <DataTable rows={groups} keyOfRow={row => row.name} columns={cells} label="Estadísticos de precio por m²" />
       <p className="table-note">Valores en USD/m². RIC = Q3 − Q1. Los cuartiles se interpolan entre registros ordenados.</p>
@@ -106,6 +117,7 @@ function Scatter({ rows, parishes, selected, toggleParish }: {
   const y = scaleLinear([0, priceLimit], [bottom, top]).nice(5)
   const visible = rows.filter(row => row.area <= (x.domain()[1] ?? areaLimit) && row.price <= (y.domain()[1] ?? priceLimit))
   const current = visible.find(row => row.key === hover)
+  const association = correlate(visible, 'area', 'price')
 
   return <ChartCard title="¿A mayor superficie, mayor precio?" help="Cada círculo es un registro. Pasa el cursor para ver el ID y los valores.">
     <div className="scatter-toolbar"><button className="button ghost small" type="button" aria-pressed={central} onClick={() => setCentral(value => !value)}>
@@ -137,6 +149,9 @@ function Scatter({ rows, parishes, selected, toggleParish }: {
         <Dot parish={name} /> {name}
       </button>)}
     </div>
+    <ChartConclusion>{association.ok
+      ? `${pearsonDescription(association.r)} entre superficie y precio (r = ${statistic(association.r)}, ${integer(association.n)} puntos visibles).`
+      : association.message}</ChartConclusion>
     <Details title="Ver tabla de puntos">
       <DataTable rows={rows} paginate keyOfRow={row => row.key} label="Valores del gráfico de dispersión" columns={[
         { label: 'ID', render: row => row.id }, { label: 'Parroquia', render: row => row.parish },
@@ -155,6 +170,7 @@ function Distribution({ rows }: { rows: Land[] }) {
     return { label, count: rows.filter(row => row.price > low && row.price <= high).length }
   })
   const maximum = Math.max(1, ...bins.map(bin => bin.count))
+  const busiest = bins.filter(bin => bin.count === maximum)
   return <ChartCard title="¿Cuántos entran en mi presupuesto?" help="Registros por rango de precio total (USD). Cada rango incluye su límite superior.">
     <div className="budget-check"><label>Mi tope (USD)
       <input type="number" step="any" min="0" inputMode="decimal" value={budget} onChange={event => setBudget(event.target.value)} />
@@ -169,6 +185,9 @@ function Distribution({ rows }: { rows: Land[] }) {
         </div>)}
       </div>
     </div>
+    <ChartConclusion>{busiest.length === 1
+      ? `El tramo de ${busiest[0].label} USD reúne más registros, ${integer(maximum)} de ${integer(rows.length)}.`
+      : `${busiest.length} tramos comparten la mayor frecuencia, con ${integer(maximum)} registros cada uno.`}</ChartConclusion>
     <Details title="Ver tabla de rangos">
       <DataTable rows={bins} label="Rangos de precio y cantidad de registros" keyOfRow={row => row.label} columns={[
         { label: 'Rango (USD)', render: row => row.label }, { label: 'Registros', render: row => row.count },
@@ -179,6 +198,8 @@ function Distribution({ rows }: { rows: Land[] }) {
 
 function ServicesChart({ rows }: { rows: Land[] }) {
   const values = proportions(rows)
+  const maximum = Math.max(...values.map(row => row.count))
+  const mostCommon = values.filter(row => row.count === maximum)
   return <ChartCard title="¿Qué características son más comunes?" help="Declaraciones registradas en las publicaciones filtradas.">
     <div className="service-bars">{values.map((row, index) => <div className="service-row" key={row.label}>
       <div><strong>{row.label}</strong><span>{percent(row.ratio)} · {row.count}/{row.total}</span></div>
@@ -188,6 +209,9 @@ function ServicesChart({ rows }: { rows: Land[] }) {
       {row.unknown > 0 && <small>{row.unknown} sin dato.</small>}
     </div>)}</div>
     <p className="chart-help"><Layers3 size={15} aria-hidden="true" /> El denominador incluye todos los registros filtrados. Confirma la disponibilidad de cada servicio con el vendedor.</p>
+    <ChartConclusion>{maximum === 0 ? `Ninguna de las tres características figura como afirmativa en los ${integer(rows.length)} registros filtrados.`
+      : mostCommon.length > 1 ? `${mostCommon.map(row => row.label).join(', ')} comparten la frecuencia más alta (${integer(maximum)} de ${integer(rows.length)}).`
+        : `La declaración más frecuente es «${mostCommon[0].label}», con ${integer(maximum)} de ${integer(rows.length)} registros (${percent(mostCommon[0].ratio)}).`}</ChartConclusion>
     <Details title="Ver tabla de características">
       <DataTable rows={values} label="Recuentos de características" keyOfRow={row => row.label} columns={[
         { label: 'Característica', render: row => row.label }, { label: 'Confirmados en la base', render: row => row.count },
@@ -209,7 +233,7 @@ export function Charts({ rows, groups, outliers, parishes, selected, toggleParis
       && Math.abs(mean - median) / median >= rules.meanDifference ? [{ name: group.name, mean, median, n: group.count }] : []
   })
 
-  return <section id="estadisticas" aria-labelledby="stats-title" className="dashboard-section">
+  return <section id="entender-precios" aria-labelledby="stats-title" className="dashboard-section">
     <SectionTitle id="stats-title" eyebrow="Estadística descriptiva" title={copy.statsTitle}
       description="Usa las gráficas para ver el rango de precios, comparar superficies y detectar casos que conviene revisar." />
     {!rows.length ? <div className="card"><Empty /></div> : <>

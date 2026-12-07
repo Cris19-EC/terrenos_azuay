@@ -42,6 +42,10 @@ export function Empty({ title = copy.empty, description = copy.emptyHelp, action
   return <div className="empty-state"><SearchX aria-hidden="true" size={27} /><strong>{title}</strong><p>{description}</p>{action}</div>
 }
 
+export function ChartConclusion({ children }: { children: ReactNode }) {
+  return <p className="chart-conclusion"><strong>Lectura rápida</strong> {children}</p>
+}
+
 export function Details({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return <details className={'details ' + (className ?? '')}>
     <summary>{title}<ChevronDown aria-hidden="true" size={16} /></summary>
