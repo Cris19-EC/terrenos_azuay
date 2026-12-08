@@ -8,7 +8,10 @@ interface SampleSize {
 }
 
 type Failure = SampleSize & { ok: false; message: string }
-export type Pearson = Failure | (SampleSize & { ok: true; r: number })
+export type Pearson = Failure | (SampleSize & { ok: true; r: number; covariance: number | null })
+
+export type PredictionValidation = { ok: false; message: string }
+  | { ok: true; folds: number; n: number; emc: number; baselineEmc: number; improvement: number }
 
 export interface Term {
   field: ModelField
@@ -79,7 +82,9 @@ export function correlate(rows: Land[], x: NumericField, y: NumericField): Pears
   const a = standardize(pairs.map(row => row[x]!))
   const b = standardize(pairs.map(row => row[y]!))
   if (!a || !b) return invalid('Pearson requiere variación en las dos variables.', size)
-  return { ok: true, ...size, r: bounded(dot(a.normalized, b.normalized) / size.n, -1, 1) }
+  const crossSum = dot(a.normalized, b.normalized)
+  const covariance = (crossSum / (size.n - 1) * a.scale) * b.scale
+  return { ok: true, ...size, r: bounded(crossSum / size.n, -1, 1), covariance: Number.isFinite(covariance) ? covariance : null }
 }
 
 export function pearsonDescription(r: number) {
@@ -189,4 +194,65 @@ export function lossAt(fit: Fit, term: Term, interceptDelta: number, coefficient
   const shift = interceptDelta + term.mean * coefficientDelta
   const spread = term.scale * coefficientDelta
   return fit.loss + (shift / 2) * shift + (spread / 2) * spread
+}
+
+function validationFolds(rows: Land[], duplicates: number[][], count: number) {
+  const parent = new Map<number, number>()
+  function root(row: number) {
+    let current = row
+    while (parent.has(current)) current = parent.get(current)!
+    if (current !== row) parent.set(row, current)
+    return current
+  }
+  // Overlapping duplicate ID and URL groups must stay in the same fold.
+  for (const group of duplicates) {
+    const first = root(group[0])
+    for (const row of group.slice(1)) {
+      const other = root(row)
+      if (other !== first) parent.set(other, first)
+    }
+  }
+  const groups = new Map<number, Land[]>()
+  for (const row of rows) {
+    const key = root(row.row)
+    const group = groups.get(key) ?? []
+    group.push(row)
+    groups.set(key, group)
+  }
+  const folds = Array.from({ length: count }, () => [] as Land[])
+  for (const group of [...groups.values()].sort((a, b) => b.length - a.length)) {
+    const smallest = folds.reduce((a, b) => a.length <= b.length ? a : b)
+    smallest.push(...group)
+  }
+  return folds
+}
+
+export function validateSimpleRegression(fit: Fit, duplicates: number[][]): PredictionValidation {
+  const foldsCount = 5
+  const predictor = fit.terms[0].field
+  if (fit.terms.length !== 1 || !isNumeric(predictor)) {
+    return { ok: false, message: 'Elige una sola explicativa numérica para medir la capacidad predictiva.' }
+  }
+  const folds = validationFolds(fit.points.map(point => point.row), duplicates, foldsCount)
+  let emc = 0
+  let baselineEmc = 0
+  for (const [index, test] of folds.entries()) {
+    const training = folds.filter((_, fold) => fold !== index).flat()
+    const trained = fitRegression(training, fit.target, [predictor])
+    if (!test.length || !trained.ok) {
+      return { ok: false, message: 'Para validar en cinco grupos, amplía los filtros hasta contar con más registros y variación.' }
+    }
+    const term = trained.terms[0]
+    for (const row of test) {
+      const observed = row[fit.target]!
+      const estimate = trained.mean + term.coefficient * (row[predictor]! - term.mean)
+      emc += (observed - estimate) ** 2 / fit.n
+      baselineEmc += (observed - trained.mean) ** 2 / fit.n
+    }
+  }
+  const improvement = 1 - emc / baselineEmc
+  if (!Number.isFinite(emc) || !Number.isFinite(baselineEmc) || !Number.isFinite(improvement)) {
+    return { ok: false, message: 'El rango numérico de estos registros no permite obtener un error de validación comparable.' }
+  }
+  return { ok: true, folds: foldsCount, n: fit.n, emc, baselineEmc, improvement }
 }

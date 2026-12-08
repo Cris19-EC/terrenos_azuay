@@ -370,6 +370,7 @@ figcaption p { font-size: 12px; color: var(--muted); }
 .model-result { margin-top: 12px; padding: 10px 12px; border-radius: 9px; background: var(--canvas); font-size: 13px; }
 .model-metrics { display: flex; gap: 12px 26px; flex-wrap: wrap; }
 .model-stat { color: var(--navy); margin-bottom: 6px; display: grid; align-items: end; }
+.model-stat small { color: var(--muted); font-size: 11px; }
 .model-stat span { font-size: 12px; font-weight: 680; }
 .model-stat strong { font-size: clamp(22px, 2.9vw, 31px); line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .model-sample, .model-note { color: var(--muted); font-size: 12px; margin-top: 7px; }
@@ -382,6 +383,28 @@ figcaption p { font-size: 12px; color: var(--muted); }
 .model-method li + li { margin-top: 5px; }
 .model-graphs-empty { color: var(--muted); padding: 10px 0; font-size: 13px; }
 .model-graph-controls { padding: 12px 14px; display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; gap: 12px; margin-bottom: 12px; }
+.study-variables, .prediction-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 8px; margin: 0 0 12px; }
+.study-variables > div, .prediction-metrics > div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); }
+.study-variables dt, .prediction-metrics dt, .equation-terms dt { color: var(--muted); font-size: 11px; font-weight: 680; }
+.study-variables dd, .prediction-metrics dd { color: var(--navy); font-size: 14px; font-weight: 750; margin: 2px 0 0; }
+.study-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.study-nav a { display: inline-flex; align-items: center; min-height: 34px; padding: 5px 9px; border: 1px solid var(--line);
+  border-radius: 8px; background: white; color: var(--primary); text-decoration: none; font-size: 12px; font-weight: 700; }
+.study-nav a:hover { background: var(--tint); }
+.model-equation { margin: 9px 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.model-equation > p:first-child, .trial-equation { color: var(--navy); font-weight: 750; font-variant-numeric: tabular-nums; }
+.model-equation > p:first-child { font-size: 15px; }
+.model-equation > p:nth-child(2), .equation-terms dd { color: var(--muted); font-size: 12px; }
+.equation-terms { margin: 7px 0 0; display: grid; gap: 4px; }
+.equation-terms dd { margin: 0; }
+.trial-controls { min-width: 0; padding: 7px 9px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--canvas); }
+.trial-controls legend { padding: 0 5px; font-size: 12px; color: var(--navy); font-weight: 740; }
+.trial-controls output { font-weight: 600; overflow-wrap: anywhere; }
+.trial-equation { margin: 4px 0; font-size: 12px; }
+.trial-result { display: flex; justify-content: space-between; align-items: center; gap: 5px 9px; flex-wrap: wrap; }
+.trial-result span, .trial-result strong { display: block; color: var(--navy); font-size: 12px; }
+.trial-result span { color: var(--muted); }
+.prediction-card .model-card-help { max-width: 650px; }
 .model-figure { display: flex; flex-direction: column; gap: 5px; }
 .model-figure-wide { grid-column: 1 / -1; }
 .model-figure figcaption { min-height: 0; }
@@ -397,12 +420,14 @@ figcaption p { font-size: 12px; color: var(--muted); }
 .surface-chart:focus-visible { outline-offset: -4px; border-radius: 10px; }
 .model-axis { stroke: #8498b1; stroke-width: 1; fill: none; }
 .model-fit { stroke: var(--accent); stroke-width: 2.5; }
+.model-trial-line { stroke: #17665c; stroke-width: 2.6; stroke-dasharray: 9 5; }
 .model-mean { stroke: #5b6b80; stroke-width: 1.4; stroke-dasharray: 5 4; }
 .model-diagonal { stroke: var(--primary); stroke-width: 1.6; stroke-dasharray: 3 3; }
 .model-legend { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 11px; color: var(--muted); }
 .model-legend span { display: flex; align-items: center; gap: 5px; }
 .model-legend i { width: 16px; color: var(--accent); border-top: 2px solid; }
 .model-legend .legend-diagonal { color: var(--primary); border-top-style: dashed; }
+.model-legend .legend-trial { color: #17665c; border-top-style: dashed; }
 .model-legend .legend-mean { color: #5b6b80; border-top-style: dashed; }
 .loss-optimum { fill: var(--accent); stroke: white; stroke-width: 1.2; }
 .loss-selection { fill: none; stroke: var(--navy); stroke-width: 1.5; pointer-events: none; }

@@ -138,7 +138,6 @@ export function LossSurfacePlot({ grid, lossUnit, symbol, selected, pick }: {
         x1={mesh.origin.x} y1={mesh.origin.y} x2={tip.x} y2={tip.y} />)}
       {mesh.faces.map(({ i, j, path, shade }) => <polygon className="surface-face" key={`${i}-${j}`} points={path} data-surface-cell={`${i}:${j}`}
         fill={`hsl(${216 + 119 * shade} 58% ${80 - 35 * shade}%)`}
-        onPointerEnter={event => { if (!drag.current && event.pointerType !== 'touch') pick([i, j]) }}
         onClick={() => pick([i, j])}>
         <title>{`J = ${statistic(grid[i][j].loss)} ${lossUnit}`}</title>
       </polygon>)}

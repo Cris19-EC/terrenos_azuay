@@ -22,7 +22,8 @@ const panels = { explore: 'panel-explorar', analysis: 'estadisticas' } as const
 type DashboardView = keyof typeof panels
 
 function viewFromHash(): DashboardView {
-  return ['#estadisticas', '#entender-precios', '#model-title'].includes(window.location.hash) ? 'analysis' : 'explore'
+  return ['#estadisticas', '#entender-precios', '#model-title', '#simulador-regresion', '#funcion-costo', '#analisis-residuos', '#validacion'].includes(window.location.hash)
+    ? 'analysis' : 'explore'
 }
 
 function DashboardTabs({ current, onChange }: { current: DashboardView; onChange: (view: DashboardView) => void }) {
@@ -133,7 +134,8 @@ function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection
   })) as Record<RangeKey, [number, number]>, [dataset])
   const candidates = useMemo(() => validCandidates(records, preferences), [records, preferences])
   const ranking = useMemo(() => rankLands(candidates, weights), [candidates, weights])
-  const repeated = useMemo(() => new Set([...dataset.audit.repeatedIds, ...dataset.audit.repeatedLinks].flatMap(group => group.rows)), [dataset])
+  const duplicateGroups = useMemo(() => [...dataset.audit.repeatedIds, ...dataset.audit.repeatedLinks].map(group => group.rows), [dataset])
+  const repeated = useMemo(() => new Set(duplicateGroups.flat()), [duplicateGroups])
   const recordByKey = useMemo(() => new Map(dataset.records.map(row => [row.key, row])), [dataset])
   const compareRows = compared.flatMap(key => recordByKey.get(key) ?? [])
   const analyzing = view === 'analysis'
@@ -176,7 +178,7 @@ function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection
     <div id={panels.analysis} role="tabpanel" aria-labelledby="tab-analysis" hidden={!analyzing}>
       <div className="explore-grid analysis-grid">
         <FilterPanel id="filtros-estadisticos" filters={filters} setFilters={updateFilters} parishes={parishes} sizes={sizes} reset={reset} />
-        <StatisticalAnalysis rows={records} rejected={dataset.audit.rejected.length} parishes={parishes}
+        <StatisticalAnalysis rows={records} rejected={dataset.audit.rejected.length} parishes={parishes} duplicateGroups={duplicateGroups}
           selected={filters.parishes} toggleParish={toggleParish} active={analyzing} selection={analysisSelection} update={updateAnalysis} />
       </div>
       <Charts rows={records} groups={summaries} outliers={outliers} parishes={parishes} selected={filters.parishes} toggleParish={toggleParish} />

@@ -1,7 +1,7 @@
 import { scaleLinear } from 'd3-scale'
 import { useMemo, useState, type ReactNode } from 'react'
-import { compact, integer, percent, statistic } from '../analysis/format'
-import { lossAt, termValue, type Fit, type Term } from '../analysis/regression'
+import { compact, integer, number, percent, statistic } from '../analysis/format'
+import { lossAt, pearsonDescription, termValue, type Fit, type PredictionValidation, type Term } from '../analysis/regression'
 import { isNumeric, modelFields, modelRules, numericFields, numericLabel } from '../analysis/regressionFields'
 import { parishStyle } from '../config'
 import type { Land } from '../types'
@@ -18,6 +18,17 @@ const gridSteps = modelRules.lossSteps
 const middle = gridSteps / 2
 const steps = Array.from({ length: gridSteps + 1 }, (_, i) => (i - middle) / middle)
 type Scale = ReturnType<typeof scaleLinear<number, number>>
+type Position = [number, number]
+type Trial = { intercept: number; slope: number; interceptDelta: number; slopeDelta: number; emc: number }
+const optimalPosition: Position = [middle, middle]
+const coefficients = new Intl.NumberFormat('es-EC', { maximumFractionDigits: 4 })
+
+const parameter = (value: number) => value !== 0 && (Math.abs(value) < 0.0001 || Math.abs(value) >= 1e9)
+  ? statistic(value) : coefficients.format(value)
+
+export function linearEquation(intercept: number, slope: number) {
+  return `Ŷ = ${parameter(intercept)} ${slope < 0 ? '−' : '+'} ${parameter(Math.abs(slope))} × X`
+}
 
 export function coefficientUnit(fit: Fit, term: Term) {
   const unit = numericFields[fit.target].unit
@@ -38,8 +49,8 @@ export function describeCoefficient(fit: Fit, term: Term) {
   return `Para «${term.label}», el modelo estima ${difference} de ${subject} frente a ${baseline}${fixed}.`
 }
 
-function Figure({ title, help, children, wide }: { title: string; help: string; children: ReactNode; wide?: boolean }) {
-  return <figure className={'card chart-card model-figure' + (wide ? ' model-figure-wide' : '')}>
+function Figure({ title, help, children, wide, id }: { title: string; help: string; children: ReactNode; wide?: boolean; id?: string }) {
+  return <figure id={id} className={'card chart-card model-figure' + (wide ? ' model-figure-wide' : '')}>
     <figcaption><h3>{title}</h3><p>{help}</p></figcaption>
     {children}
   </figure>
@@ -77,7 +88,7 @@ function scatterScale(values: number[], range: [number, number]) {
   return scaleLinear([min - padding, max + padding], range).nice(5)
 }
 
-function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
+function FitScatter({ fit, term, trial, controls }: { fit: Fit; term?: Term; trial?: Trial; controls?: ReactNode }) {
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const target = numericFields[fit.target]
   const categorical = term && !isNumeric(term.field)
@@ -94,10 +105,11 @@ function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
   const joint = [...xValues, ...yValues, fit.mean]
   const lineX = term ? extremes : [Math.min(...joint), Math.max(...joint)]
   const lineValues = term ? lineX.map(value => fit.mean + term.coefficient * (value - term.mean)) : lineX
+  const trialLine = trial && [0, 1].map(i => lineValues[i] + trial.interceptDelta + trial.slopeDelta * lineX[i])
   const x = term ? scatterScale(xValues, [bounds.left, bounds.right])
     : scatterScale(joint, [bounds.left, bounds.right])
   if (categorical) x.domain([-0.15, 1.15])
-  const y = term ? scatterScale([...yValues, ...lineValues, fit.mean], [bounds.bottom, bounds.top])
+  const y = term ? scatterScale([...yValues, ...lineValues, ...(trialLine ?? []), fit.mean], [bounds.bottom, bounds.top])
     : scatterScale(joint, [bounds.bottom, bounds.top])
   const xLabel = term ? isNumeric(term.field) ? numericLabel(term.field) : modelFields[term.field].label
     : `Valor estimado (${target.unit})`
@@ -109,10 +121,12 @@ function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
   const active = points.find(point => point.row.key === activeKey)
   const xValue = (value: number) => categorical ? value === 1 ? term.level! : 'Otras categorías' : statistic(value)
   return <Figure title={title} help={help}>
+    {controls}
     <Plot label={title} x={x} y={y} xLabel={xLabel} yLabel={yLabel}
       formatX={categorical ? value => value === 0 || value === 1 ? xValue(value) : '' : tickLabel}>
       <line className="model-mean" x1={bounds.left} x2={bounds.right} y1={y(fit.mean)} y2={y(fit.mean)} />
       <line className={term ? 'model-fit' : 'model-diagonal'} x1={x(lineX[0])} x2={x(lineX[1])} y1={y(lineValues[0])} y2={y(lineValues[1])} />
+      {trialLine && <line className="model-trial-line" data-testid="trial-line" x1={x(lineX[0])} x2={x(lineX[1])} y1={y(trialLine[0])} y2={y(trialLine[1])} />}
       {points.map(point => <circle className="scatter-point" key={point.row.key} cx={x(point.x)} cy={y(point.y)}
         r={activeKey === point.row.key ? 6 : 3.4} fill={parishStyle(point.row.parish).color}
         onPointerEnter={() => setActiveKey(point.row.key)} onClick={() => setActiveKey(point.row.key)}>
@@ -120,6 +134,7 @@ function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
       </circle>)}
     </Plot>
     <div className="model-legend"><span><i className={term ? 'legend-fit' : 'legend-diagonal'} />{term ? 'Recta ajustada' : 'Estimado = observado'}</span>
+      {trialLine && <span><i className="legend-trial" />Recta de prueba</span>}
       <span><i className="legend-mean" />Media de la variable objetivo</span></div>
     <div className="chart-readout">{active ? <><strong>ID {active.row.id} · {active.row.parish}</strong> · X {xValue(active.x)} · Y {statistic(active.y)} {target.unit}</>
       : <>Cada punto representa un registro. Se usaron {integer(fit.n)}.</>}</div>
@@ -137,6 +152,95 @@ function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
 
 function sweep(fit: Fit, term: Term) {
   return { intercept: fit.scale, slope: fit.scale / Math.hypot(term.mean, term.scale) }
+}
+
+function TrialControls({ fit, term, symbol, position, setPosition, trial }: {
+  fit: Fit; term: Term; symbol: string; position: Position; setPosition: (position: Position) => void; trial: Trial
+}) {
+  const unit = numericFields[fit.target].unit
+  const atMinimum = trial.interceptDelta === 0 && trial.slopeDelta === 0
+  return <fieldset className="trial-controls" id="simulador-regresion">
+    <legend>Prueba los parámetros de la recta</legend>
+    <div className="surface-controls">
+      <label className="loss-slider"><span>θ₀ · Intercepto</span><output>{parameter(trial.intercept)} {unit}</output>
+        <input type="range" min={0} max={gridSteps} value={position[0]} aria-label="θ₀ Intercepto"
+          aria-valuetext={`${parameter(trial.intercept)} ${unit}`} onChange={event => setPosition([Number(event.target.value), position[1]])} /></label>
+      <label className="loss-slider"><span>{symbol} · {fit.terms.length === 1 ? 'Pendiente' : term.label}</span>
+        <output>{parameter(trial.slope)} {coefficientUnit(fit, term)}</output>
+        <input type="range" min={0} max={gridSteps} value={position[1]} aria-label={`${symbol} ${fit.terms.length === 1 ? 'Pendiente' : term.label}`}
+          aria-valuetext={`${parameter(trial.slope)} ${coefficientUnit(fit, term)}`} onChange={event => setPosition([position[0], Number(event.target.value)])} /></label>
+    </div>
+    {fit.terms.length === 1 && isNumeric(term.field) && <p className="trial-equation">{linearEquation(trial.intercept, trial.slope)}</p>}
+    <div className="trial-result"><div><span>EMC {atMinimum ? 'mínimo' : 'de prueba'}</span>
+      <strong data-testid="trial-emc">{statistic(trial.emc)} ({unit})²</strong></div>
+      <button type="button" className="button ghost small" disabled={atMinimum} onClick={() => setPosition(optimalPosition)}>Volver al mínimo</button></div>
+    <a className="text-button" href="#funcion-costo">Ver el punto en la superficie de costo</a>
+  </fieldset>
+}
+
+function ResidualPlot({ fit, term, trial }: { fit: Fit; term: Term; trial: Trial }) {
+  const [activeKey, setActiveKey] = useState<string | null>(null)
+  const unit = numericFields[fit.target].unit
+  const trialActive = trial.interceptDelta !== 0 || trial.slopeDelta !== 0
+  const residuals = useMemo(() => fit.points.map(({ row, observed, fitted }) => {
+    const expected = fitted + trial.interceptDelta + trial.slopeDelta * termValue(row, term)
+    return { row, observed, expected, residual: observed - expected }
+  }), [fit, term, trial.interceptDelta, trial.slopeDelta])
+  const x = scatterScale(residuals.map(point => point.expected), [bounds.left, bounds.right])
+  const y = scatterScale([0, ...residuals.map(point => point.residual)], [bounds.bottom, bounds.top])
+  const active = residuals.find(point => point.row.key === activeKey)
+  const above = residuals.filter(point => point.residual > 0).length
+  const below = residuals.filter(point => point.residual < 0).length
+  const maximum = residuals.reduce((a, b) => Math.abs(b.residual) > Math.abs(a.residual) ? b : a)
+  return <Figure id="analisis-residuos" title="Residuos frente al valor estimado"
+    help="Residuo = observado − estimado. Sobre cero, el modelo subestima el valor. Debajo de cero, lo sobreestima.">
+    <Plot label="Residuos frente al valor estimado" x={x} y={y} xLabel={`Valor estimado (${unit})`} yLabel={`Residuo (${unit})`}>
+      <line className="model-mean" x1={bounds.left} x2={bounds.right} y1={y(0)} y2={y(0)} />
+      {residuals.map(point => <circle key={point.row.key} className="scatter-point" data-testid="residual-point" cx={x(point.expected)} cy={y(point.residual)}
+        r={point.row.key === activeKey ? 6 : 3.4} fill={parishStyle(point.row.parish).color}
+        onPointerEnter={() => setActiveKey(point.row.key)} onClick={() => setActiveKey(point.row.key)}>
+        <title>{`ID ${point.row.id} · Residuo ${statistic(point.residual)} ${unit}`}</title>
+      </circle>)}
+    </Plot>
+    <div className="chart-readout">{active ? <><strong>ID {active.row.id}</strong> · Estimado {statistic(active.expected)} {unit} · Residuo {statistic(active.residual)} {unit}</>
+      : trialActive ? 'Residuos calculados con tus parámetros de prueba.' : 'Residuos de la recta que minimiza el EMC.'}</div>
+    <ChartConclusion>{integer(above)} valores quedan por encima de la recta y {integer(below)} por debajo. El mayor error absoluto es {statistic(Math.abs(maximum.residual))} {unit} (ID {maximum.row.id}).</ChartConclusion>
+    <Details title="Ver tabla de residuos">
+      <DataTable rows={residuals} keyOfRow={point => point.row.key} label="Residuos del modelo" paginate columns={[
+        { label: 'ID', render: point => point.row.id },
+        { label: `Observado (${unit})`, render: point => statistic(point.observed), align: 'right' },
+        { label: `Estimado (${unit})`, render: point => statistic(point.expected), align: 'right' },
+        { label: `Residuo (${unit})`, render: point => statistic(point.residual), align: 'right' },
+      ]} />
+    </Details>
+  </Figure>
+}
+
+function PredictionCheck({ fit, validation }: { fit: Fit; validation: PredictionValidation }) {
+  const unit = numericFields[fit.target].unit
+  const target = numericFields[fit.target].label.toLocaleLowerCase('es-EC')
+  const term = fit.terms[0]
+  const simple = fit.terms.length === 1 && isNumeric(term.field)
+  const r = Math.sign(term.coefficient) * Math.sqrt(fit.rSquared)
+  const conclusion = validation.ok
+    ? validation.improvement === 0 ? 'La recta y la media de entrenamiento obtienen el mismo EMC en validación.'
+      : `En validación, la recta ${validation.improvement > 0 ? 'redujo' : 'aumentó'} el EMC en ${percent(Math.abs(validation.improvement))} frente a usar la media del entrenamiento.`
+    : null
+  return <section className="card model-card model-figure-wide prediction-card" id="validacion" aria-labelledby="prediction-title">
+    <h3 id="prediction-title">Capacidad predictiva y conclusión</h3>
+    {validation.ok ? <>
+      <p className="model-card-help">Validación cruzada del modelo ajustado en {validation.folds} grupos. Cada registro se predice con una recta ajustada en los demás grupos.</p>
+      <dl className="prediction-metrics">
+        <div><dt>EMC en validación</dt><dd data-testid="validation-emc">{statistic(validation.emc)} ({unit})²</dd></div>
+        <div><dt>RMSE en validación</dt><dd>{number(Math.sqrt(validation.emc))} {unit}</dd></div>
+        <div><dt>RMSE de predecir la media</dt><dd>{number(Math.sqrt(validation.baselineEmc))} {unit}</dd></div>
+      </dl>
+    </> : <p className="model-sample">{validation.message}</p>}
+    <p className="chart-conclusion" data-testid="study-conclusion"><strong>Conclusión para {integer(fit.n)} registros</strong>
+      {simple && `${pearsonDescription(r)} entre «${term.label.toLocaleLowerCase('es-EC')}» y «${target}» (r = ${statistic(r)}). `}
+      {simple ? 'La recta' : 'El modelo'} explica el {percent(fit.rSquared)} de la variación observada de «{target}». {conclusion}
+    </p>
+  </section>
 }
 
 function LossCurve({ fit, term, symbol, intercept }: { fit: Fit; term: Term; symbol: string; intercept?: boolean }) {
@@ -176,8 +280,9 @@ function LossCurve({ fit, term, symbol, intercept }: { fit: Fit; term: Term; sym
   </Figure>
 }
 
-function LossSurface({ fit, term, symbol }: { fit: Fit; term: Term; symbol: string }) {
-  const [position, setPosition] = useState<[number, number]>([middle, middle])
+function LossSurface({ fit, term, symbol, position, setPosition }: {
+  fit: Fit; term: Term; symbol: string; position: Position; setPosition: (position: Position) => void
+}) {
   const interval = useMemo(() => sweep(fit, term), [fit, term])
   const unit = numericFields[fit.target].unit
   const lossUnit = `(${unit})²`
@@ -188,7 +293,8 @@ function LossSurface({ fit, term, symbol }: { fit: Fit; term: Term; symbol: stri
   const value1 = statistic(term.coefficient + active.v * interval.slope)
   const title = 'Superficie de error de los coeficientes'
 
-  return <Figure title={title} help="La altura muestra el error al variar dos coeficientes. Los demás quedan fijos en su valor ajustado." wide>
+  return <Figure id="funcion-costo" title={title}
+    help={`Pulsa un punto para probar θ₀ y ${symbol} en la recta. La altura muestra la función de costo J = EMC / 2.`} wide>
     <LossSurfacePlot grid={grid} lossUnit={lossUnit} symbol={symbol} selected={position} pick={setPosition} />
     <dl className="surface-axes" aria-label="Significado de los ejes X, Y y Z">
       <div className="axis-x"><dt>X · Intercepto θ₀ ({unit})</dt><dd>Estimación cuando todos los términos valen cero.</dd></div>
@@ -196,26 +302,42 @@ function LossSurface({ fit, term, symbol }: { fit: Fit; term: Term; symbol: stri
         <dd>{isNumeric(term.field) ? 'Cambio estimado por cada unidad adicional.' : 'Diferencia estimada frente a la categoría de referencia.'}</dd></div>
       <div className="axis-z"><dt>Z · Error J ({lossUnit})</dt><dd>Mitad del error cuadrático medio. Más bajo indica un mejor ajuste.</dd></div>
     </dl>
-    <div className="surface-controls">
-      <label className="loss-slider"><span>θ₀ · Intercepto</span><input type="range" min={0} max={gridSteps} value={position[0]}
-        aria-valuetext={value0} onChange={event => setPosition([Number(event.target.value), position[1]])} /></label>
-      <label className="loss-slider"><span>{symbol} · Coeficiente</span><input type="range" min={0} max={gridSteps} value={position[1]}
-        aria-valuetext={value1} onChange={event => setPosition([position[0], Number(event.target.value)])} /></label>
-    </div>
-    <div className="chart-readout" data-testid="surface-readout">X = {value0} {unit} · Y = {value1} {coefficientUnit(fit, term)} · Z = {statistic(active.loss)} {lossUnit}</div>
-    <ChartConclusion>El punto más bajo tiene error {statistic(fit.loss)} {lossUnit} con θ₀ = {statistic(fit.intercept)} y {symbol} = {statistic(term.coefficient)}.</ChartConclusion>
+    <div className="chart-readout" data-testid="surface-readout">X = {value0} {unit} · Y = {value1} {coefficientUnit(fit, term)} · Z = {statistic(active.loss)} {lossUnit} · EMC = {statistic(2 * active.loss)} {lossUnit}</div>
+    <a href="#simulador-regresion" className="text-button">Ver la recta con estos parámetros</a>
+    <ChartConclusion>El punto rojo marca el mínimo de J y del EMC con θ₀ = {parameter(fit.intercept)} y {symbol} = {parameter(term.coefficient)}.</ChartConclusion>
     <Details title="Ver valores de la superficie">
       <DataTable rows={grid.flat()} keyOfRow={point => `${point.u},${point.v}`} label={title} paginate columns={[
         { label: 'θ₀', render: point => statistic(fit.intercept + point.u * interval.intercept) },
         { label: symbol, render: point => statistic(term.coefficient + point.v * interval.slope) },
         { label: `J (${lossUnit})`, render: point => statistic(point.loss) },
+        { label: `EMC (${lossUnit})`, render: point => statistic(2 * point.loss) },
       ]} />
     </Details>
   </Figure>
 }
 
-export function RegressionCharts({ fit, parishes, selected, toggleParish }: {
-  fit: Fit; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void
+function ModelVisuals({ fit, term, symbol, validation }: { fit: Fit; term: Term; symbol: string; validation: PredictionValidation }) {
+  const [position, setPosition] = useState<Position>(optimalPosition)
+  const interval = sweep(fit, term)
+  const interceptDelta = steps[position[0]] * interval.intercept
+  const slopeDelta = steps[position[1]] * interval.slope
+  const trial = { intercept: fit.intercept + interceptDelta, slope: term.coefficient + slopeDelta, interceptDelta, slopeDelta,
+    emc: 2 * lossAt(fit, term, interceptDelta, slopeDelta) }
+  const trialChanged = interceptDelta !== 0 || slopeDelta !== 0
+  return <div className="charts-grid model-charts-grid">
+    <FitScatter fit={fit} term={term} trial={trialChanged ? trial : undefined}
+      controls={<TrialControls fit={fit} term={term} symbol={symbol} position={position} setPosition={setPosition} trial={trial} />} />
+    <ResidualPlot fit={fit} term={term} trial={trial} />
+    <LossSurface fit={fit} term={term} symbol={symbol} position={position} setPosition={setPosition} />
+    <PredictionCheck fit={fit} validation={validation} />
+    <FitScatter fit={fit} />
+    <LossCurve fit={fit} term={term} symbol={symbol} intercept />
+    <LossCurve fit={fit} term={term} symbol={symbol} />
+  </div>
+}
+
+export function RegressionCharts({ fit, validation, parishes, selected, toggleParish }: {
+  fit: Fit; validation: PredictionValidation; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void
 }) {
   const [termIndex, setTermIndex] = useState(0)
   const index = Math.min(termIndex, fit.terms.length - 1)
@@ -229,12 +351,6 @@ export function RegressionCharts({ fit, parishes, selected, toggleParish }: {
       <div><p className="field-help">Selecciona parroquias para filtrar el dashboard.</p>
         <ParishPicker parishes={parishes} selected={selected} onToggle={toggleParish} name="Filtrar por parroquia desde el ajuste" /></div>
     </div>
-    <div className="charts-grid model-charts-grid" key={`${term.field}/${term.level ?? ''}`}>
-      <FitScatter fit={fit} term={term} />
-      <FitScatter fit={fit} />
-      <LossCurve fit={fit} term={term} symbol={symbol} intercept />
-      <LossCurve fit={fit} term={term} symbol={symbol} />
-      <LossSurface fit={fit} term={term} symbol={symbol} />
-    </div>
+    <ModelVisuals key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation} />
   </div>
 }
