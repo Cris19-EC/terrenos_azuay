@@ -176,7 +176,7 @@ function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection
       </a>}
     </div>
     <div id={panels.analysis} role="tabpanel" aria-labelledby="tab-analysis" hidden={!analyzing}>
-      <div className="explore-grid analysis-grid">
+      <div className="analysis-grid">
         <FilterPanel id="filtros-estadisticos" filters={filters} setFilters={updateFilters} parishes={parishes} sizes={sizes} reset={reset} />
         <StatisticalAnalysis rows={records} rejected={dataset.audit.rejected.length} parishes={parishes} duplicateGroups={duplicateGroups}
           selected={filters.parishes} toggleParish={toggleParish} active={analyzing} selection={analysisSelection} update={updateAnalysis} />

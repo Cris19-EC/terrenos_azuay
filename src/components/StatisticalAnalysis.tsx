@@ -122,49 +122,59 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
       <article className="card model-card" aria-labelledby="pearson-title">
         <h3 id="pearson-title">Covarianza y correlación de Pearson</h3>
         <p className="model-card-help">Elige dos medidas numéricas. Parroquia, zona y demás categorías se pueden usar en la regresión.</p>
-        <div className="model-selects">
-          <NumericSelect label="Variable X" value={pearsonX} omit={pearsonY} onChange={field => update({ pearsonX: field })} />
-          <NumericSelect label="Variable Y" value={pearsonY} omit={pearsonX} onChange={field => update({ pearsonY: field })} />
+        <div className="pearson-layout">
+          <div>
+            <div className="model-selects">
+              <NumericSelect label="Variable X" value={pearsonX} omit={pearsonY} onChange={field => update({ pearsonX: field })} />
+              <NumericSelect label="Variable Y" value={pearsonY} omit={pearsonX} onChange={field => update({ pearsonY: field })} />
+            </div>
+            {relatedByConstruction([pearsonX, pearsonY]) && <p className="model-note">El precio por m² calculado se obtiene al dividir el precio total por la superficie. La columna del Excel mide esa misma relación.</p>}
+            <Details title="Cómo se calculan la covarianza y r">
+              <p>Covarianza muestral = Σ[(X − media de X) × (Y − media de Y)] / (n − 1). Pearson divide por el producto de las desviaciones estándar y expresa la asociación lineal en una escala de −1 a 1.</p>
+              <p>La guía usa |r| de menos de 0,10 como casi nula, desde 0,10 como débil, desde 0,30 como moderada y desde 0,70 como fuerte.</p>
+            </Details>
+          </div>
+          <div className="model-result" role="status" aria-live="polite">
+            {pearson.ok ? <>
+              <div className="model-metrics"><p className="model-stat"><span>Coeficiente r</span><strong data-testid="pearson-r">{statistic(pearson.r)}</strong></p>
+                <p className="model-stat"><span>Covarianza muestral</span><strong data-testid="sample-covariance">{pearson.covariance === null ? '—' : statistic(pearson.covariance)}</strong>
+                  <small>{numericFields[pearsonX].unit} · {numericFields[pearsonY].unit}</small></p></div>
+              {pearson.covariance !== null && <p className="model-sample">{pearson.covariance === 0 ? 'La covarianza es cero en estos registros.'
+                : `La covarianza ${pearson.covariance > 0 ? 'positiva' : 'negativa'} indica que las variables tienden a variar en ${pearson.covariance > 0 ? 'el mismo sentido' : 'sentidos opuestos'}.`}</p>}
+              <p><strong>{pearsonDescription(pearson.r)}.</strong>{Math.abs(pearson.r) >= 0.1 && (pearson.r > 0
+                ? ' En estos registros, ambas medidas tienden a aumentar juntas.'
+                : ' En estos registros, al aumentar una medida la otra tiende a disminuir.')}</p>
+            </> : <p className="model-warning">{pearson.message}</p>}
+            <SampleNote n={pearson.n} excluded={pearson.excluded} label={pearson.ok ? 'pares usados' : 'pares completos'} />
+          </div>
         </div>
-        <div className="model-result" role="status" aria-live="polite">
-          {pearson.ok ? <>
-            <div className="model-metrics"><p className="model-stat"><span>Coeficiente r</span><strong data-testid="pearson-r">{statistic(pearson.r)}</strong></p>
-              <p className="model-stat"><span>Covarianza muestral</span><strong data-testid="sample-covariance">{pearson.covariance === null ? '—' : statistic(pearson.covariance)}</strong>
-                <small>{numericFields[pearsonX].unit} · {numericFields[pearsonY].unit}</small></p></div>
-            {pearson.covariance !== null && <p className="model-sample">{pearson.covariance === 0 ? 'La covarianza es cero en estos registros.'
-              : `La covarianza ${pearson.covariance > 0 ? 'positiva' : 'negativa'} indica que las variables tienden a variar en ${pearson.covariance > 0 ? 'el mismo sentido' : 'sentidos opuestos'}.`}</p>}
-            <p><strong>{pearsonDescription(pearson.r)}.</strong>{Math.abs(pearson.r) >= 0.1 && (pearson.r > 0
-              ? ' En estos registros, ambas medidas tienden a aumentar juntas.'
-              : ' En estos registros, al aumentar una medida la otra tiende a disminuir.')}</p>
-          </> : <p className="model-warning">{pearson.message}</p>}
-          <SampleNote n={pearson.n} excluded={pearson.excluded} label={pearson.ok ? 'pares usados' : 'pares completos'} />
-        </div>
-        {relatedByConstruction([pearsonX, pearsonY]) && <p className="model-note">El precio por m² calculado se obtiene al dividir el precio total por la superficie. La columna del Excel mide esa misma relación.</p>}
-        <Details title="Cómo se calculan la covarianza y r">
-          <p>Covarianza muestral = Σ[(X − media de X) × (Y − media de Y)] / (n − 1). Pearson divide por el producto de las desviaciones estándar y expresa la asociación lineal en una escala de −1 a 1.</p>
-          <p>La guía usa |r| de menos de 0,10 como casi nula, desde 0,10 como débil, desde 0,30 como moderada y desde 0,70 como fuerte.</p>
-        </Details>
       </article>
       <article className="card model-card" aria-labelledby="regression-title">
         <h3 id="regression-title">Regresión lineal</h3>
         <p className="model-card-help">Elige una medida objetivo y marca las variables que quieres incluir en el ajuste.</p>
-        <NumericSelect label="Variable objetivo" value={target} onChange={changeTarget} />
-        <fieldset className="predictor-fields">
-          <legend>Variables explicativas</legend>
-          <div className="predictor-list">{[...numericKeys, ...categoryKeys].filter(key => key !== target).map(key => <label key={key}>
-            <input type="checkbox" checked={predictors.includes(key)} onChange={() => togglePredictor(key)} />{modelFields[key].label}
-          </label>)}</div>
-        </fieldset>
+        <div className="regression-settings">
+          <NumericSelect label="Variable objetivo" value={target} onChange={changeTarget} />
+          <fieldset className="predictor-fields">
+            <legend>Variables explicativas</legend>
+            <div className="predictor-list">{[...numericKeys, ...categoryKeys].filter(key => key !== target).map(key => <label key={key}>
+              <input type="checkbox" checked={predictors.includes(key)} onChange={() => togglePredictor(key)} />{modelFields[key].label}
+            </label>)}</div>
+          </fieldset>
+        </div>
         <div className="model-result" role="status" aria-live="polite">
           {fit.ok ? <>
             <div className="model-metrics"><p className="model-stat"><span>R²</span><strong data-testid="regression-r2">{statistic(fit.rSquared)}</strong></p>
               <p className="model-stat"><span>R² ajustado</span><strong data-testid="regression-adjusted-r2">{statistic(fit.adjustedR2)}</strong></p>
               <p className="model-stat"><span>EMC mínimo del ajuste</span><strong data-testid="optimal-emc">{statistic(2 * fit.loss)}</strong>
                 <small>({numericFields[target].unit})²</small></p></div>
-            <Equation fit={fit} />
+            <div className="regression-readout">
+              <Equation fit={fit} />
+              <div>
+                <RegressionReading fit={fit} />
+                {simplePair && pearson.ok && pearson.n === fit.n && <p className="r-squared-equality"><strong>R² = r²</strong> en esta regresión simple con intercepto y los mismos {integer(fit.n)} registros.</p>}
+              </div>
+            </div>
             <p className="model-sample">El Error Medio Cuadrático promedia los residuos al cuadrado. Su raíz, el RMSE, es {number(Math.sqrt(2 * fit.loss))} {numericFields[target].unit} en el ajuste.</p>
-            <RegressionReading fit={fit} />
-            {simplePair && pearson.ok && pearson.n === fit.n && <p className="r-squared-equality"><strong>R² = r²</strong> en esta regresión simple con intercepto y los mismos {integer(fit.n)} registros.</p>}
           </> : <p className="model-warning">{fit.message}</p>}
           {predictors.length > 0 && <SampleNote n={fit.n} excluded={fit.excluded} label={fit.ok ? 'registros usados' : 'registros completos'} />}
         </div>
