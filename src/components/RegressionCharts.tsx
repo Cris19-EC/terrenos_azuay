@@ -1,11 +1,12 @@
 import { scaleLinear } from 'd3-scale'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { compact, integer, percent, statistic } from '../analysis/format'
 import { lossAt, termValue, type Fit, type Term } from '../analysis/regression'
 import { isNumeric, modelFields, modelRules, numericFields, numericLabel } from '../analysis/regressionFields'
 import { parishStyle } from '../config'
 import type { Land } from '../types'
 import { ChartConclusion, DataTable, Details, ParishPicker } from './common'
+import { LossSurfacePlot } from './LossSurfacePlot'
 
 const tickLabel = (value: number) => Math.abs(value) >= 1000 && Math.abs(value) < 1e9
   ? (value < 0 ? '−' : '') + compact(Math.abs(value)) : statistic(value)
@@ -17,6 +18,25 @@ const gridSteps = modelRules.lossSteps
 const middle = gridSteps / 2
 const steps = Array.from({ length: gridSteps + 1 }, (_, i) => (i - middle) / middle)
 type Scale = ReturnType<typeof scaleLinear<number, number>>
+
+export function coefficientUnit(fit: Fit, term: Term) {
+  const unit = numericFields[fit.target].unit
+  return isNumeric(term.field) ? `${unit} por ${numericFields[term.field].unit}` : unit
+}
+
+export function describeCoefficient(fit: Fit, term: Term) {
+  const target = numericFields[fit.target]
+  const subject = `«${target.label}»`
+  const fixed = fit.terms.length > 1 ? ', con las demás explicativas fijas' : ''
+  const difference = `${statistic(Math.abs(term.coefficient))} ${target.unit} ${term.coefficient > 0 ? 'más' : 'menos'}`
+  if (term.coefficient === 0) return `«${term.label}» tiene un efecto estimado de 0 ${target.unit}${fixed}.`
+  if (isNumeric(term.field)) {
+    return `Por cada ${numericFields[term.field].unit} adicional de «${term.label}», el modelo estima ${difference} de ${subject}${fixed}.`
+  }
+  const reference = fit.references.find(item => item.field === term.field)?.level
+  const baseline = reference === undefined ? 'la categoría de referencia' : `«${reference}»`
+  return `Para «${term.label}», el modelo estima ${difference} de ${subject} frente a ${baseline}${fixed}.`
+}
 
 function Figure({ title, help, children, wide }: { title: string; help: string; children: ReactNode; wide?: boolean }) {
   return <figure className={'card chart-card model-figure' + (wide ? ' model-figure-wide' : '')}>
@@ -60,8 +80,7 @@ function scatterScale(values: number[], range: [number, number]) {
 function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const target = numericFields[fit.target]
-  const numeric = term && isNumeric(term.field) ? numericFields[term.field] : null
-  const categorical = term && !numeric
+  const categorical = term && !isNumeric(term.field)
   const partial = fit.terms.length > 1 || fit.references.length > 0
   const points: ChartPoint[] = fit.points.map(({ row, observed, fitted }) => {
     if (!term) return { row, x: fitted, y: observed }
@@ -89,11 +108,6 @@ function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
     : 'La diagonal indica coincidencia exacta. La línea horizontal muestra la media de los valores observados.'
   const active = points.find(point => point.row.key === activeKey)
   const xValue = (value: number) => categorical ? value === 1 ? term.level! : 'Otras categorías' : statistic(value)
-  const slopeConclusion = term && (categorical
-    ? `El modelo estima ${statistic(Math.abs(term.coefficient))} ${target.unit} ${term.coefficient >= 0 ? 'más' : 'menos'} para «${term.level}» respecto de la categoría de referencia.`
-    : term.coefficient === 0 ? 'La recta ajustada es horizontal para esta explicativa.'
-      : `${partial ? 'Manteniendo fijas las otras explicativas, por' : 'Por'} cada unidad adicional de «${term.label}» (${numeric?.unit}), el modelo estima ${statistic(Math.abs(term.coefficient))} ${target.unit} ${term.coefficient > 0 ? 'más' : 'menos'} en la variable objetivo.`)
-
   return <Figure title={title} help={help}>
     <Plot label={title} x={x} y={y} xLabel={xLabel} yLabel={yLabel}
       formatX={categorical ? value => value === 0 || value === 1 ? xValue(value) : '' : tickLabel}>
@@ -109,7 +123,7 @@ function FitScatter({ fit, term }: { fit: Fit; term?: Term }) {
       <span><i className="legend-mean" />Media de la variable objetivo</span></div>
     <div className="chart-readout">{active ? <><strong>ID {active.row.id} · {active.row.parish}</strong> · X {xValue(active.x)} · Y {statistic(active.y)} {target.unit}</>
       : <>Cada punto representa un registro. Se usaron {integer(fit.n)}.</>}</div>
-    <ChartConclusion>{term ? slopeConclusion : fit.rSquared < 1e-8
+    <ChartConclusion>{term ? describeCoefficient(fit, term) : fit.rSquared < 1e-8
       ? `En estos ${integer(fit.n)} registros, el ajuste da un error prácticamente igual al de usar solo la media (${statistic(fit.mean)} ${target.unit}).`
       : `En estos ${integer(fit.n)} registros, ajustar el modelo redujo en ${percent(fit.rSquared)} el error cuadrático frente a usar solo la media (${statistic(fit.mean)} ${target.unit}).`}</ChartConclusion>
     <Details title="Ver tabla de puntos">
@@ -162,51 +176,33 @@ function LossCurve({ fit, term, symbol, intercept }: { fit: Fit; term: Term; sym
   </Figure>
 }
 
-const project = (u: number, v: number, z: number) => [309 + 156 * u - 109 * v, 224 + 46 * u + 36 * v - 128 * z]
-
 function LossSurface({ fit, term, symbol }: { fit: Fit; term: Term; symbol: string }) {
   const [position, setPosition] = useState<[number, number]>([middle, middle])
-  const interval = sweep(fit, term)
-  const lossUnit = `(${numericFields[fit.target].unit})²`
-  const grid = steps.map(u => steps.map(v => ({ u, v, loss: lossAt(fit, term, u * interval.intercept, v * interval.slope) })))
-  const spread = Math.max(...grid.flat().map(point => point.loss - fit.loss))
-  const normalized = (loss: number) => spread > 0 ? (loss - fit.loss) / spread : 0
-  const coords = (i: number, j: number) => project(steps[i], steps[j], normalized(grid[i][j].loss)).join(',')
-  const faces = steps.slice(1).flatMap((_, i) => steps.slice(1).map((_, j) => ({ i, j,
-    path: [coords(i, j), coords(i + 1, j), coords(i + 1, j + 1), coords(i, j + 1)].join(' '),
-    shade: normalized((grid[i][j].loss + grid[i + 1][j + 1].loss) / 2),
-  }))).sort((a, b) => 46 * (a.i - b.i) + 36 * (a.j - b.j))
+  const interval = useMemo(() => sweep(fit, term), [fit, term])
+  const unit = numericFields[fit.target].unit
+  const lossUnit = `(${unit})²`
+  const grid = useMemo(() => steps.map(u => steps.map(v => ({ u, v, loss: lossAt(fit, term, u * interval.intercept, v * interval.slope) }))),
+    [fit, interval, term])
   const active = grid[position[0]][position[1]]
-  const [x, y] = project(active.u, active.v, normalized(active.loss))
-  const [originX, originY] = project(-1, 1, 0)
   const value0 = statistic(fit.intercept + active.u * interval.intercept)
   const value1 = statistic(term.coefficient + active.v * interval.slope)
   const title = 'Superficie de error de los coeficientes'
 
-  return <Figure title={title} help="La altura representa el error J cuando se mueven juntos el intercepto y el coeficiente indicado. Los demás términos quedan fijos." wide>
-    <div className="chart-scroll model-scroll" tabIndex={0} role="region" aria-label="Superficie con ejes θ₀, coeficiente y error J">
-      <svg className="data-chart model-chart surface-chart" viewBox={`0 0 ${width} 335`} role="img" aria-label={title}>
-        <polygon className="surface-floor" points={[project(-1, -1, 0), project(1, -1, 0), project(1, 1, 0), project(-1, 1, 0)].join(' ')} />
-        <line className="model-axis" x1={originX} x2={originX} y1={originY} y2={originY - 128} />
-        <text className="axis-title" transform={`translate(${originX - 14} ${originY - 64}) rotate(-90)`} textAnchor="middle">J ({lossUnit})</text>
-        {faces.map(({ i, j, path, shade }) => <polygon key={`${i}-${j}`} className="surface-face" points={path}
-          fill={`hsl(${217 + 122 * shade} 59% ${79 - 40 * shade}%)`}
-          onPointerEnter={() => setPosition([i, j])} onClick={() => setPosition([i, j])}>
-          <title>{`J ≈ ${statistic(grid[i][j].loss)} ${lossUnit}`}</title>
-        </polygon>)}
-        <text className="axis-title" x={530} y={277} textAnchor="middle">θ₀ · Intercepto</text>
-        <text className="axis-title" x={140} y={282} textAnchor="middle">{symbol} · Coeficiente</text>
-        <circle className="loss-optimum" cx={309} cy={224} r={5}><title>Mínimo de la superficie</title></circle>
-        <circle className="loss-selection" cx={x} cy={y} r={7} />
-      </svg>
-    </div>
+  return <Figure title={title} help="La altura muestra el error al variar dos coeficientes. Los demás quedan fijos en su valor ajustado." wide>
+    <LossSurfacePlot grid={grid} lossUnit={lossUnit} symbol={symbol} selected={position} pick={setPosition} />
+    <dl className="surface-axes" aria-label="Significado de los ejes X, Y y Z">
+      <div className="axis-x"><dt>X · Intercepto θ₀ ({unit})</dt><dd>Estimación cuando todos los términos valen cero.</dd></div>
+      <div className="axis-y"><dt>Y · {symbol} de {term.label} ({coefficientUnit(fit, term)})</dt>
+        <dd>{isNumeric(term.field) ? 'Cambio estimado por cada unidad adicional.' : 'Diferencia estimada frente a la categoría de referencia.'}</dd></div>
+      <div className="axis-z"><dt>Z · Error J ({lossUnit})</dt><dd>Mitad del error cuadrático medio. Más bajo indica un mejor ajuste.</dd></div>
+    </dl>
     <div className="surface-controls">
       <label className="loss-slider"><span>θ₀ · Intercepto</span><input type="range" min={0} max={gridSteps} value={position[0]}
         aria-valuetext={value0} onChange={event => setPosition([Number(event.target.value), position[1]])} /></label>
       <label className="loss-slider"><span>{symbol} · Coeficiente</span><input type="range" min={0} max={gridSteps} value={position[1]}
         aria-valuetext={value1} onChange={event => setPosition([position[0], Number(event.target.value)])} /></label>
     </div>
-    <div className="chart-readout">θ₀ = {value0} · {symbol} = {value1} · J = {statistic(active.loss)} {lossUnit}</div>
+    <div className="chart-readout" data-testid="surface-readout">X = {value0} {unit} · Y = {value1} {coefficientUnit(fit, term)} · Z = {statistic(active.loss)} {lossUnit}</div>
     <ChartConclusion>El punto más bajo tiene error {statistic(fit.loss)} {lossUnit} con θ₀ = {statistic(fit.intercept)} y {symbol} = {statistic(term.coefficient)}.</ChartConclusion>
     <Details title="Ver valores de la superficie">
       <DataTable rows={grid.flat()} keyOfRow={point => `${point.u},${point.v}`} label={title} paginate columns={[

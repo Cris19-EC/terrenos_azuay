@@ -245,7 +245,7 @@ export default function App() {
     <a className="skip-link" href="#contenido">Saltar al contenido</a>
     <header className="app-header">
       <div className="header-inner">
-        <a className="brand" href="#contenido"><span className="brand-mark"><Mountain size={22} strokeWidth={2.3} aria-hidden="true" /></span>
+        <a className="brand" href="#contenido"><span className="brand-mark" aria-hidden="true"><span /></span>
           <span><strong>{copy.brand}</strong><small>{copy.subtitle}</small></span>
         </a>
         <nav className="header-nav" aria-label="Secciones del dashboard">

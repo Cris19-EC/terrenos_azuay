@@ -1,10 +1,10 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { integer, percent, statistic } from '../analysis/format'
 import { correlate, fitRegression, pearsonDescription, type Fit } from '../analysis/regression'
-import { categoryKeys, isNumeric, modelFields, modelRules, numericFields, numericKeys, numericLabel, type AnalysisSelection, type ModelField, type NumericField } from '../analysis/regressionFields'
+import { categoryKeys, modelFields, modelRules, numericFields, numericKeys, numericLabel, type AnalysisSelection, type ModelField, type NumericField } from '../analysis/regressionFields'
 import type { Land } from '../types'
 import { DataTable, Details, SectionTitle } from './common'
-import { RegressionCharts } from './RegressionCharts'
+import { coefficientUnit, describeCoefficient, RegressionCharts } from './RegressionCharts'
 
 function NumericSelect({ label, value, omit, onChange }: {
   label: string; value: NumericField; omit?: NumericField; onChange: (field: NumericField) => void
@@ -22,7 +22,7 @@ function Coefficients({ fit }: { fit: Fit }) {
   const targetUnit = numericFields[fit.target].unit
   const coefficients = [{ label: 'θ₀ · Intercepto', value: fit.intercept, unit: targetUnit }, ...fit.terms.map((term, index) => ({
     label: `θ${index + 1} · ${term.label}`, value: term.coefficient,
-    unit: isNumeric(term.field) ? `${targetUnit} por ${numericFields[term.field].unit}` : targetUnit,
+    unit: coefficientUnit(fit, term),
   }))]
   return <Details title="Ver coeficientes y categorías de referencia">
     <p>El modelo suma el intercepto y el producto de cada explicativa por su coeficiente.</p>
@@ -33,6 +33,32 @@ function Coefficients({ fit }: { fit: Fit }) {
       { label: 'Unidad', render: row => row.unit },
     ]} />
   </Details>
+}
+
+function RegressionReading({ fit }: { fit: Fit }) {
+  const [selection, setSelection] = useState('r2')
+  const target = numericFields[fit.target]
+  const rmse = Math.sqrt(fit.loss) * Math.SQRT2
+  const measures = [
+    { id: 'r2', label: 'R²', conclusion: `El modelo explica el ${percent(fit.rSquared)} de la variación observada de «${target.label}».` },
+    { id: 'adjusted', label: 'R² ajustado', conclusion: fit.adjustedR2 < 0
+      ? `R² ajustado de ${statistic(fit.adjustedR2)}. Tras penalizar los coeficientes, el ajuste queda por debajo de la referencia de la media.`
+      : `R² ajustado de ${statistic(fit.adjustedR2)} tras penalizar la cantidad de coeficientes.` },
+    { id: 'rmse', label: 'Error del ajuste (RMSE)', conclusion: `El error del ajuste, medido con RMSE, es de ${statistic(rmse)} ${target.unit}.` },
+  ]
+  const terms = fit.terms.map(term => ({ id: `coefficient:${term.field}:${term.level ?? ''}`, label: term.label,
+    conclusion: describeCoefficient(fit, term) }))
+  const current = [...measures, ...terms].find(item => item.id === selection) ?? measures[0]
+
+  return <div className="regression-reading">
+    <label className="model-select">Estadístico para interpretar
+      <select value={current.id} onChange={event => setSelection(event.target.value)} aria-describedby="regression-reading-summary">
+        {measures.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        <optgroup label="Coeficientes">{terms.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>
+      </select>
+    </label>
+    <p id="regression-reading-summary" data-testid="regression-conclusion" className="chart-conclusion"><strong>Conclusión</strong> {current.conclusion}</p>
+  </div>
 }
 
 function isUnitPrice(field: ModelField) {
@@ -102,7 +128,7 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
           {fit.ok ? <>
             <div className="model-metrics"><p className="model-stat"><span>R²</span><strong data-testid="regression-r2">{statistic(fit.rSquared)}</strong></p>
               <p className="model-stat"><span>R² ajustado</span><strong data-testid="regression-adjusted-r2">{statistic(fit.adjustedR2)}</strong></p></div>
-            <p>El modelo explica el <strong>{percent(fit.rSquared)}</strong> de la variación observada de «{numericFields[target].label}» en los registros usados.</p>
+            <RegressionReading fit={fit} />
             {simplePair && pearson.ok && pearson.n === fit.n && <p className="r-squared-equality"><strong>R² = r²</strong> en esta regresión simple con intercepto y los mismos {integer(fit.n)} registros.</p>}
           </> : <p className="model-warning">{fit.message}</p>}
           {predictors.length > 0 && <SampleNote n={fit.n} excluded={fit.excluded} label={fit.ok ? 'registros usados' : 'registros completos'} />}
@@ -117,7 +143,7 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
         <li>Los cálculos parten de {integer(rows.length)} registros filtrados. {integer(rejected)} filas de la base completa se rechazaron al validar los campos requeridos, antes de aplicar filtros.</li>
         <li>Se requieren al menos {modelRules.minimumRows} registros completos, variación y, para la regresión, {modelRules.residualDegrees} grados de libertad residuales como mínimo. Las categorías se representan con indicadores frente a una referencia, solo para el modelo.</li>
         <li>R² compara el ajuste por mínimos cuadrados con estimar siempre la media. R² ajustado penaliza los términos añadidos y puede ser negativo. Para comparar modelos, usa la misma variable objetivo y las mismas filas.</li>
-        <li>En las gráficas, J = Σ(observado − estimado)² / (2n), la mitad del error cuadrático medio. Se expresa en unidades de la variable objetivo al cuadrado.</li>
+        <li>En las gráficas, J = Σ(observado − estimado)² / (2n), la mitad del error cuadrático medio. RMSE = √(2J) y se expresa en unidades de la variable objetivo.</li>
         <li>Los resultados describen los registros filtrados. La causalidad requiere otro diseño de estudio y la capacidad predictiva requiere datos de validación.</li>
       </ul>
     </Details>
