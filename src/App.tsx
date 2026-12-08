@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowRight, ChartNoAxesColumn, Database, GitCompareArrows, House, Layers, Map as MapIcon, MapPin, Mountain, Ruler, Upload, Wallet } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { ArrowRight, ChartNoAxesColumn, Database, GitCompareArrows, House, Layers, Map as MapIcon, MapPin, Mountain, Ruler, Upload, Wallet } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { copy, emptyFilters, emptyPreferences, profiles, ranges, rules, type Criterion, type Weights } from './config'
 import { applyFilters, toggle, validCandidates } from './analysis/filters'
 import { integer, meters, nameOrder, unit, usd } from './analysis/format'
@@ -8,7 +8,7 @@ import { rankLands } from './analysis/recommend'
 import { initialAnalysis, type AnalysisSelection } from './analysis/regressionFields'
 import { importExcel, loadInitial } from './data/import'
 import type { Dataset, Filters, Land, Preferences, RangeKey } from './types'
-import { ActiveFilters, FilterPanel } from './components/FilterPanel'
+import { ActiveFilters, FilterPanel, RelaxFilters } from './components/FilterPanel'
 import { HeroGeography, ParishMap, type Geography } from './components/ParishMap'
 import { ParishComparison } from './components/ParishComparison'
 import { Charts } from './components/Charts'
@@ -16,39 +16,51 @@ import { StatisticalAnalysis } from './components/StatisticalAnalysis'
 import { Catalog, SideBySide, type LandActions } from './components/Lands'
 import { Recommendations, type ProfileId } from './components/Recommendations'
 import { Quality } from './components/Quality'
-import { Empty } from './components/common'
+import { ParishPicker } from './components/common'
+import { Overview, ExploreFindings, LandPicker, ComparisonFindings } from './components/DecisionGuide'
 
-const panels = { explore: 'panel-explorar', analysis: 'estadisticas' } as const
-type DashboardView = keyof typeof panels
-
-function viewFromHash(): DashboardView {
-  return ['#estadisticas', '#entender-precios', '#model-title', '#simulador-regresion', '#funcion-costo', '#analisis-residuos', '#validacion'].includes(window.location.hash)
-    ? 'analysis' : 'explore'
+const sections = {
+  summary: { title: 'Resumen', icon: House, pages: { resumen: 'Resumen' } },
+  explore: { title: 'Explorar terrenos', icon: MapIcon, pages: { explorar: 'Listado', mapa: 'Mapa', recomendaciones: 'Mis prioridades' } },
+  compare: { title: 'Comparar', icon: GitCompareArrows, pages: { comparacion: 'Terrenos', parroquias: 'Parroquias' } },
+  analysis: { title: 'Análisis estadístico', icon: ChartNoAxesColumn, pages: {
+    estadisticas: 'Variables y modelo', 'simulador-regresion': 'Recta y residuos', 'funcion-costo': 'Costo y superficie 3D',
+    validacion: 'Validación y conclusión', 'entender-precios': 'Precios y servicios',
+  } },
+} as const
+type DashboardView = keyof typeof sections
+type Route = { view: DashboardView; pages: Record<DashboardView, string> }
+const views = Object.keys(sections) as DashboardView[]
+const defaults: Route = { view: 'summary', pages: { summary: 'resumen', explore: 'explorar', compare: 'comparacion', analysis: 'estadisticas' } }
+const aliases: Record<string,string> = {
+  'panel-explorar': 'explorar', terrenos: 'explorar', 'model-title': 'estadisticas', 'analisis-residuos': 'simulador-regresion', calidad: 'resumen',
 }
 
-function DashboardTabs({ current, onChange }: { current: DashboardView; onChange: (view: DashboardView) => void }) {
-  const explore = useRef<HTMLButtonElement>(null)
-  const analysis = useRef<HTMLButtonElement>(null)
-  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-    event.preventDefault()
-    const next = event.key === 'Home' ? 'explore' : event.key === 'End' ? 'analysis'
-      : current === 'explore' ? 'analysis' : 'explore'
-    onChange(next)
-    const button = next === 'explore' ? explore : analysis
-    button.current?.focus()
-  }
+function fromHash(route: Route, hash: string): Route {
+  const id = hash.slice(1) || 'resumen'
+  if (id === 'comparar') return { ...route, view: 'compare' }
+  const page = Object.hasOwn(aliases, id) ? aliases[id] : id
+  const view = views.find(key => Object.hasOwn(sections[key].pages, page))
+  return view ? { view, pages: { ...route.pages, [view]: page } } : route
+}
 
-  return <div className="dashboard-tabs" role="tablist" aria-label="Vistas del dashboard">
-    <button type="button" ref={explore} id="tab-explore" role="tab" tabIndex={current === 'explore' ? 0 : -1}
-      aria-selected={current === 'explore'} aria-controls={panels.explore} onClick={() => onChange('explore')} onKeyDown={onKeyDown}>
-      <MapIcon size={17} aria-hidden="true" /> Explorador
-    </button>
-    <button type="button" ref={analysis} id="tab-analysis" role="tab" tabIndex={current === 'analysis' ? 0 : -1}
-      aria-selected={current === 'analysis'} aria-controls={panels.analysis} onClick={() => onChange('analysis')} onKeyDown={onKeyDown}>
-      <ChartNoAxesColumn size={17} aria-hidden="true" /> Análisis estadístico
-    </button>
-  </div>
+function arrows(event: KeyboardEvent<HTMLElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = Array.from(event.currentTarget.querySelectorAll('a'))
+  const index = tabs.indexOf(event.target as HTMLAnchorElement)
+  if (index === -1) return
+  event.preventDefault()
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+    (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  tabs[next].focus()
+}
+
+function Subnav({ route, compared }: { route: Route; compared: number }) {
+  const { view, pages } = route
+  return <nav className="subnav" aria-label={'Opciones de ' + sections[view].title} onKeyDown={arrows}>
+    {Object.entries(sections[view].pages).map(([key,label]) => <a key={key} href={'#' + key}
+      aria-current={pages[view] === key ? 'page' : undefined}>{label}{key === 'comparacion' && ' (' + compared + ')'}</a>)}
+  </nav>
 }
 
 function Indicators({ records }: { records: Land[] }) {
@@ -67,8 +79,7 @@ function Indicators({ records }: { records: Land[] }) {
   </div>
 }
 
-function Hero({ dataset, geo, openMap }: { dataset: Dataset | null; geo: Geography | null; openMap: () => void }) {
-  const records = dataset?.records ?? []
+function Hero({ records, geo }: { records: Land[]; geo: Geography | null }) {
   const rural = records.filter(row => row.zone === 'Rural').length
   const urban = records.filter(row => row.zone === 'Urbano').length
   return <section className="hero" aria-labelledby="hero-title">
@@ -76,15 +87,16 @@ function Hero({ dataset, geo, openMap }: { dataset: Dataset | null; geo: Geograp
       <div className="hero-location"><MapPin size={14} aria-hidden="true" /> AZUAY, ECUADOR</div>
       <h1 id="hero-title">{copy.heroTitle}</h1>
       <p>{copy.heroDescription}</p>
-      <div className="hero-action"><a href="#explorar" className="button hero-button" onClick={openMap}><MapIcon size={17} aria-hidden="true" /> Explorar el mapa <ArrowRight size={17} aria-hidden="true" /></a>
+      <div className="hero-action"><a href="#explorar" className="button hero-button"><MapIcon size={17} aria-hidden="true" /> Explorar terrenos <ArrowRight size={17} aria-hidden="true" /></a>
         <span>{copy.heroHelp}</span></div>
     </div>
     <div className="hero-visual">
       {geo && <HeroGeography geo={geo} />}
-      {dataset && <div className="hero-zones" aria-label="Registros de toda la base por zona">
+      <div className="hero-zones" aria-label="Registros filtrados por zona">
         <div><Mountain size={16} aria-hidden="true" /><span>Rurales</span><strong>{integer(rural)}</strong></div>
         <div><House size={16} aria-hidden="true" /><span>Urbanos</span><strong>{integer(urban)}</strong></div>
-      </div>}
+        {records.length > rural + urban && <small>Sin dato · {integer(records.length - rural - urban)}</small>}
+      </div>
     </div>
   </section>
 }
@@ -111,8 +123,8 @@ function useFavorites(dataset: Dataset) {
   return { favorites, toggleFavorite: (key: string) => setFavorites(current => toggle(current, key)) }
 }
 
-function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection, updateAnalysis }: {
-  dataset: Dataset; geo: Geography | null; geoError: boolean; view: DashboardView; chooseView: (view: DashboardView) => void
+function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAnalysis }: {
+  dataset: Dataset; geo: Geography | null; geoError: boolean; route: Route
   analysisSelection: AnalysisSelection; updateAnalysis: (change: Partial<AnalysisSelection>) => void
 }) {
   const [filters, setFilters] = useState(emptyFilters)
@@ -122,7 +134,14 @@ function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection
   const [compared, setCompared] = useState<string[]>([])
   const { favorites, toggleFavorite } = useFavorites(dataset)
   const parishes = useMemo(() => [...new Set(dataset.records.map(row => row.parish))].sort(nameOrder.compare), [dataset])
-  const noParish = useMemo(() => applyFilters(dataset.records, { ...filters, parishes: [] }), [dataset, filters])
+  const [onlyFavorites, setOnlyFavorites] = useState(false)
+  const [visitedAnalysis, setVisitedAnalysis] = useState(route.view === 'analysis')
+  useEffect(() => { if (route.view === 'analysis') setVisitedAnalysis(true) }, [route.view])
+  const pool = useMemo(() => {
+    const saved = new Set(favorites)
+    return onlyFavorites ? dataset.records.filter(row => saved.has(row.key)) : dataset.records
+  }, [dataset, onlyFavorites, favorites])
+  const noParish = useMemo(() => applyFilters(pool, { ...filters, parishes: [] }), [pool, filters])
   const records = useMemo(() => filters.parishes.length ? noParish.filter(row => filters.parishes.includes(row.parish)) : noParish, [noParish, filters.parishes])
   const comparisonParishes = parishes.filter(name => !filters.parishes.length || filters.parishes.includes(name))
   const allSummaries = useMemo(() => summarizeParishes(noParish, parishes), [noParish, parishes])
@@ -138,11 +157,10 @@ function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection
   const repeated = useMemo(() => new Set(duplicateGroups.flat()), [duplicateGroups])
   const recordByKey = useMemo(() => new Map(dataset.records.map(row => [row.key, row])), [dataset])
   const compareRows = compared.flatMap(key => recordByKey.get(key) ?? [])
-  const analyzing = view === 'analysis'
 
   const updateFilters = (part: Partial<Filters>) => setFilters(current => ({ ...current, ...part }))
   const toggleParish = (name: string) => setFilters(current => ({ ...current, parishes: toggle(current.parishes, name) }))
-  const reset = () => setFilters(emptyFilters())
+  const reset = () => { setFilters(emptyFilters()); setOnlyFavorites(false) }
   const updatePreferences = (part: Partial<Preferences>) => setPreferences(current => ({ ...current, ...part }))
   const actions: LandActions = {
     favorites, compared, toggleFavorite,
@@ -150,38 +168,94 @@ function Dashboard({ dataset, geo, geoError, view, chooseView, analysisSelection
       current.length >= rules.compareLimit && !current.includes(key) ? current : toggle(current, key)),
   }
 
+  const included = new Set(records.map(row => row.key))
+  const selectedRows = compareRows.filter(row => included.has(row.key))
+  const excluded = compareRows.filter(row => !included.has(row.key))
+  const { view, pages } = route
+  const current = pages[view]
+  const [panelsOpen, setPanelsOpen] = useState<Record<string, boolean>>({})
+  const open = panelsOpen[current] ?? (current === 'explorar' && !window.matchMedia?.('(max-width: 760px)').matches)
+  const shared = { filters, setFilters: updateFilters, reset, onlyFavorites, clearFavorites: () => setOnlyFavorites(false) }
+  const filtered = onlyFavorites || filters.parishes.length || filters.zones.length || filters.services || filters.sewer || filters.topography ||
+    ranges.some(({ key }) => filters[key].some(Boolean))
+
   return <>
-    <DashboardTabs current={view} onChange={chooseView} />
-    <Indicators records={records} />
-    <ActiveFilters filters={filters} setFilters={updateFilters} />
-    <div id={panels.explore} role="tabpanel" aria-labelledby="tab-explore" hidden={analyzing}>
-      <section id="explorar" className="explore-section" aria-label="Mapa y filtros">
-        <div className="explore-grid">
-          <FilterPanel filters={filters} setFilters={updateFilters} parishes={parishes} sizes={sizes} reset={reset} />
-          <ParishMap geo={geo} error={geoError} options={parishes} allSummaries={allSummaries} summaries={summaries}
-            selected={filters.parishes} toggleParish={toggleParish} />
-        </div>
-        {records.length === 0 && <div className="card zero-results"><Empty action={<button type="button" className="button ghost" onClick={reset}>Limpiar filtros</button>} /></div>}
-      </section>
-      <ParishComparison groups={summaries} selected={filters.parishes} onToggle={toggleParish} />
-      <Recommendations candidates={candidates} ranking={ranking} weights={weights} profile={profile} preferences={preferences} parishes={parishes} actions={actions}
-        setPreferences={updatePreferences}
-        chooseProfile={next => { setProfile(next); setWeights(profiles[next].weights) }}
-        changeWeight={(key: Criterion, value: number) => { setProfile('custom'); setWeights(current => ({ ...current, [key]: value })) }} />
-      <Catalog rows={records} ranking={ranking} actions={actions} flagged={outliers.flagged} repeated={repeated} selectionKey={JSON.stringify(filters)} />
-      <SideBySide rows={compareRows} toggleCompare={actions.toggleCompare} />
-      <Quality dataset={dataset} />
+    {view === 'summary' ? <Hero records={records} geo={geo} /> :
+      <div className="page-heading">
+        <h1>{sections[view].title}</h1>
+        <Subnav route={route} compared={compared.length} />
+      </div>}
+    {(view !== 'summary' || filtered) && <section className="filter-hub card" aria-label="Filtros de todo el dashboard">
+      <ActiveFilters {...shared} count={records.length} total={dataset.records.length} open={open}
+        onToggle={() => setPanelsOpen(state => ({ ...state, [current]: !open }))} />
+      <div hidden={!open}><FilterPanel filters={filters} setFilters={updateFilters} parishes={parishes} sizes={sizes} /></div>
+    </section>}
+    {!records.length && <RelaxFilters {...shared} all={dataset.records} pool={pool} />}
+
+    <div hidden={view !== 'summary'} id="resumen">
+      <Indicators records={records} />
+      {records.length > 0 && <Overview groups={summaries} select={name => updateFilters({ parishes: [name] })} />}
+      <details className="quality-fold card" id="datos-calidad">
+        <summary>Fuente, calidad de los datos y qué verificar antes de comprar</summary>
+        <Quality dataset={dataset} />
+      </details>
+    </div>
+
+    <div id="panel-explorar" hidden={view !== 'explore'}>
+      <div hidden={pages.explore !== 'explorar' || !records.length}>
+        <ExploreFindings rows={records} actions={actions} />
+        <Catalog rows={records} ranking={ranking} actions={actions} flagged={outliers.flagged} repeated={repeated}
+          onlyFavorites={onlyFavorites} setOnlyFavorites={setOnlyFavorites} selectionKey={JSON.stringify([filters, onlyFavorites])} />
+      </div>
+      <div hidden={pages.explore !== 'mapa'}>
+        <ParishMap geo={geo} error={geoError} options={parishes} allSummaries={allSummaries} summaries={summaries}
+          selected={filters.parishes} toggleParish={toggleParish} />
+        <ExploreFindings rows={records} actions={actions} />
+        <a className="button" href="#explorar">Ver listado filtrado <ArrowRight size={16} aria-hidden="true" /></a>
+      </div>
+      <div hidden={pages.explore !== 'recomendaciones' || !records.length}>
+        <Recommendations candidates={candidates} ranking={ranking} weights={weights} profile={profile} preferences={preferences} parishes={parishes} actions={actions}
+          setPreferences={updatePreferences}
+          chooseProfile={next => { setProfile(next); setWeights(profiles[next].weights) }}
+          changeWeight={(key: Criterion, value: number) => { setProfile('custom'); setWeights(current => ({ ...current, [key]: value })) }} />
+      </div>
       {compared.length > 0 && <a className="compare-dock button" href="#comparacion">
-        <GitCompareArrows size={17} aria-hidden="true" /> Comparar ({compared.length}/{rules.compareLimit}) <ArrowDown size={17} aria-hidden="true" />
+        <GitCompareArrows size={17} aria-hidden="true" /> Comparar ({compared.length}/{rules.compareLimit}) <ArrowRight size={16} aria-hidden="true" />
       </a>}
     </div>
-    <div id={panels.analysis} role="tabpanel" aria-labelledby="tab-analysis" hidden={!analyzing}>
-      <div className="analysis-grid">
-        <FilterPanel id="filtros-estadisticos" filters={filters} setFilters={updateFilters} parishes={parishes} sizes={sizes} reset={reset} />
-        <StatisticalAnalysis rows={records} rejected={dataset.audit.rejected.length} parishes={parishes} duplicateGroups={duplicateGroups}
-          selected={filters.parishes} toggleParish={toggleParish} active={analyzing} selection={analysisSelection} update={updateAnalysis} />
+
+    <div hidden={view !== 'compare'} id="comparar">
+      <div hidden={pages.compare !== 'comparacion'}>
+        <LandPicker rows={records} selected={selectedRows} excluded={excluded} actions={actions} reset={reset} />
+        {selectedRows.length ? <>
+          <ComparisonFindings rows={selectedRows} />
+          <SideBySide rows={selectedRows} toggleCompare={actions.toggleCompare} />
+        </> : records.length > 0 && <section className="card comparison-empty"><h2>¿Qué terrenos quieres comparar?</h2>
+          <p>Selecciona dos o tres ID arriba o pulsa «Comparar» en las fichas del listado. También puedes empezar comparando las parroquias.</p>
+          <a className="button" href="#parroquias">Comparar parroquias <ArrowRight size={16} aria-hidden="true" /></a>
+        </section>}
       </div>
-      <Charts rows={records} groups={summaries} outliers={outliers} parishes={parishes} selected={filters.parishes} toggleParish={toggleParish} />
+      <div hidden={pages.compare !== 'parroquias'}>
+        <section className="card choose-parishes"><h2>Parroquias de la comparación</h2>
+          <p>{filters.parishes.length ? 'Pulsa otro nombre para añadirlo o un nombre marcado para quitarlo.' : 'Se incluyen todas. Elige una o varias para acotar los resultados de todo el dashboard.'}</p>
+          <ParishPicker parishes={parishes} selected={filters.parishes} onToggle={toggleParish}
+            onAll={() => updateFilters({ parishes })} onClear={() => updateFilters({ parishes: [] })} name="Parroquias para comparar" />
+        </section>
+        <ComparisonFindings groups={summaries} />
+        <ParishComparison groups={summaries} selected={filters.parishes} onToggle={toggleParish} />
+      </div>
+      {records.length > 0 && <div className="next-action"><a className="button" href="#recomendaciones">Elegir según mis prioridades <ArrowRight size={16} aria-hidden="true" /></a></div>}
+    </div>
+
+    <div id="estadisticas" hidden={view !== 'analysis'}>
+      <div hidden={pages.analysis === 'entender-precios'} className="analysis-grid">
+        <StatisticalAnalysis rows={records} rejected={dataset.audit.rejected.length} parishes={parishes} duplicateGroups={duplicateGroups}
+          selected={filters.parishes} toggleParish={toggleParish} active={visitedAnalysis || view === 'analysis'} page={pages.analysis}
+          selection={analysisSelection} update={updateAnalysis} />
+      </div>
+      <div hidden={pages.analysis !== 'entender-precios'}>
+        <Charts rows={records} groups={summaries} outliers={outliers} parishes={parishes} selected={filters.parishes} toggleParish={toggleParish} />
+      </div>
     </div>
   </>
 }
@@ -193,19 +267,30 @@ export default function App() {
   const [geo, setGeo] = useState<Geography | null>(null)
   const [geoError, setGeoError] = useState(false)
   const [upload, setUpload] = useState({ active: false, message: '', error: false })
-  const [view, setView] = useState<DashboardView>(viewFromHash)
+  const [route, setRoute] = useState(() => fromHash(defaults, window.location.hash))
   const [analysisSelection, setAnalysisSelection] = useState(initialAnalysis)
   const fileInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    const sync = () => setView(viewFromHash())
+    const sync = () => {
+      setRoute(current => fromHash(current, window.location.hash))
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
   }, [])
 
-  function chooseView(next: DashboardView) {
-    setView(next)
-    window.history.replaceState(window.history.state, '', next === 'analysis' ? '#estadisticas' : '#explorar')
+  function navigate(event: MouseEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#"]')
+    if (!link || link.hash === '#contenido') return
+    const next = fromHash(route, link.hash)
+    if (next === route) return
+    event.preventDefault()
+    if (window.location.hash !== link.hash) window.history.pushState(null, '', link.hash)
+    setRoute(next)
+    if (!link.closest('.header-nav, .subnav')) document.getElementById('contenido')?.focus({ preventScroll: true })
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   useEffect(() => {
@@ -245,15 +330,18 @@ export default function App() {
 
   return <>
     <a className="skip-link" href="#contenido">Saltar al contenido</a>
-    <header className="app-header">
+    <header className="app-header" onClick={navigate}>
       <div className="header-inner">
-        <a className="brand" href="#contenido"><span className="brand-mark" aria-hidden="true"><span /></span>
+        <a className="brand" href="#resumen"><span className="brand-mark" aria-hidden="true"><span /></span>
           <span><strong>{copy.brand}</strong><small>{copy.subtitle}</small></span>
         </a>
-        <nav className="header-nav" aria-label="Secciones del dashboard">
-          <a href="#explorar" onClick={() => setView('explore')}>Explorar</a><a href="#parroquias" onClick={() => setView('explore')}>Parroquias</a>
-          <a href="#estadisticas" onClick={() => setView('analysis')} aria-current={view === 'analysis' ? 'location' : undefined}>Estadísticas</a>
-          <a href="#recomendaciones" onClick={() => setView('explore')}>Recomendaciones</a>
+        <nav className="header-nav" aria-label="Secciones del dashboard" onKeyDown={arrows}>
+          {views.map(key => {
+            const { title, icon: Icon } = sections[key]
+            return <a key={key} id={'tab-' + key} href={'#' + route.pages[key]} aria-current={route.view === key ? 'page' : undefined}>
+              <Icon size={17} aria-hidden="true" /><span>{title}</span>
+            </a>
+          })}
         </nav>
         <div className="import-control">
           <input ref={fileInput} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={onFile} />
@@ -263,20 +351,24 @@ export default function App() {
         </div>
       </div>
     </header>
-    <main id="contenido" className="dashboard">
-      <Hero dataset={dataset} geo={geo} openMap={() => setView('explore')} />
+    <main id="contenido" className="dashboard" tabIndex={-1} onClick={navigate}>
+      {upload.message && <div className={'file-status' + (upload.error ? ' is-error' : '')} role={upload.error ? 'alert' : 'status'}>{upload.message}</div>}
+      {dataset ? <Dashboard key={dataset.fingerprint} dataset={dataset} geo={geo} geoError={geoError} route={route}
+        analysisSelection={analysisSelection} updateAnalysis={change => setAnalysisSelection(current => ({ ...current, ...change }))} />
+        : <div className="card initial-status" role={initialError ? 'alert' : 'status'}>{initialError || 'Cargando la base de terrenos…'}</div>}
       <div className="source-row">
         <span><Layers size={15} aria-hidden="true" /> {dataset ? dataset.label + ' · ' + dataset.sheet : 'Base de terrenos'}</span>
         {initial && dataset !== initial && <button type="button" className="text-button" onClick={() => {
           setDataset(initial)
           setUpload({ active: false, message: 'Se restauró la base original.', error: false })
         }}>Restaurar base original</button>}
-        <a href="#calidad" className="text-button" onClick={() => setView('explore')}>Ver calidad de los datos</a>
+        <button type="button" className="text-button" onClick={() => {
+          setRoute(current => fromHash(current, '#resumen'))
+          window.history.pushState(null, '', '#resumen')
+          const quality = document.querySelector<HTMLDetailsElement>('#datos-calidad')
+          if (quality) { quality.open = true; requestAnimationFrame(() => { quality.querySelector('summary')?.focus(); quality.scrollIntoView() }) }
+        }}>Ver calidad de los datos</button>
       </div>
-      {upload.message && <div className={'file-status' + (upload.error ? ' is-error' : '')} role={upload.error ? 'alert' : 'status'}>{upload.message}</div>}
-      {dataset ? <Dashboard key={dataset.fingerprint} dataset={dataset} geo={geo} geoError={geoError} view={view} chooseView={chooseView}
-        analysisSelection={analysisSelection} updateAnalysis={change => setAnalysisSelection(current => ({ ...current, ...change }))} />
-        : <div className="card initial-status" role={initialError ? 'alert' : 'status'}>{initialError || 'Cargando la base de terrenos…'}</div>}
     </main>
     <footer className="app-footer"><div><strong>{copy.brand}</strong><span>Consulta de registros de anuncios en Azuay, Ecuador</span><a href="#contenido">Volver arriba</a></div></footer>
   </>

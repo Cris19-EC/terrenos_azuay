@@ -323,7 +323,7 @@ function LossSurface({ fit, term, symbol, position, setPosition }: {
   </Figure>
 }
 
-function ModelVisuals({ fit, term, symbol, validation }: { fit: Fit; term: Term; symbol: string; validation: PredictionValidation }) {
+function ModelVisuals({ fit, term, symbol, validation, page }: { page: string; fit: Fit; term: Term; symbol: string; validation: PredictionValidation }) {
   const [position, setPosition] = useState<Position>(optimalPosition)
   const interval = sweep(fit, term)
   const interceptDelta = steps[position[0]] * interval.intercept
@@ -332,32 +332,43 @@ function ModelVisuals({ fit, term, symbol, validation }: { fit: Fit; term: Term;
     emc: 2 * lossAt(fit, term, interceptDelta, slopeDelta) }
   const trialChanged = interceptDelta !== 0 || slopeDelta !== 0
   return <div className="charts-grid model-charts-grid">
+    <div className="plot-pair" hidden={page === 'validacion'}>
     <TrialControls fit={fit} term={term} symbol={symbol} position={position} setPosition={setPosition} trial={trial} />
+    </div>
+    <div className="plot-pair" hidden={page !== 'simulador-regresion'}>
     <FitScatter fit={fit} term={term} trial={trialChanged ? trial : undefined} />
     <ResidualPlot fit={fit} term={term} trial={trial} />
+    </div>
+    <div className="plot-pair" hidden={page !== 'funcion-costo'}>
     <LossSurface fit={fit} term={term} symbol={symbol} position={position} setPosition={setPosition} />
     <LossCurve fit={fit} term={term} symbol={symbol} intercept />
     <LossCurve fit={fit} term={term} symbol={symbol} />
+    </div>
+    <div className="plot-pair" hidden={page !== 'validacion'}>
     <FitScatter fit={fit} />
     <PredictionCheck fit={fit} validation={validation} />
+    </div>
   </div>
 }
 
-export function RegressionCharts({ fit, validation, parishes, selected, toggleParish }: {
-  fit: Fit; validation: PredictionValidation; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void
+export function RegressionCharts({ page, fit, validation, parishes, selected, toggleParish }: {
+  page: string; fit: Fit; validation: PredictionValidation; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void
 }) {
   const [termIndex, setTermIndex] = useState(0)
   const index = Math.min(termIndex, fit.terms.length - 1)
   const term = fit.terms[index]
   const symbol = `θ${String(index + 1).replace(/\d/g, digit => '₀₁₂₃₄₅₆₇₈₉'[Number(digit)])}`
   return <div className="model-graphs">
-    <div className="model-graph-controls card">
+    <div hidden={page === 'validacion'} className="model-graph-controls card">
       <label>Coeficiente en las gráficas de ajuste y error<select value={index} onChange={event => setTermIndex(Number(event.target.value))}>
         {fit.terms.map(({ label }, i) => <option key={i} value={i}>{label}</option>)}
       </select></label>
       <div><p className="field-help">Selecciona parroquias para filtrar el dashboard.</p>
         <ParishPicker parishes={parishes} selected={selected} onToggle={toggleParish} name="Filtrar por parroquia desde el ajuste" /></div>
     </div>
-    <ModelVisuals key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation} />
+    <ModelVisuals page={page} key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation} />
+    <div className="next-action">{page === 'simulador-regresion' ? <a href="#funcion-costo" className="button">Explorar la función de costo →</a> :
+      page === 'funcion-costo' ? <a href="#validacion" className="button">Ver validación y conclusión →</a> :
+      <a href="#estadisticas" className="button ghost">Volver a variables y modelo</a>}</div>
   </div>
 }

@@ -22,7 +22,7 @@ export function LandButtons({ row, actions }: { row: Land; actions: LandActions 
       aria-pressed={compared} disabled={!compared && actions.compared.length >= rules.compareLimit}
       onClick={() => actions.toggleCompare(row.key)}>
       {compared ? <Check size={16} aria-hidden="true" /> : <GitCompareArrows size={16} aria-hidden="true" />}
-      {compared ? 'En comparación' : 'Comparar'}
+      {compared ? 'En comparación' : actions.compared.length >= rules.compareLimit ? 'Límite de 3' : 'Comparar'}
     </button>
     <button type="button" className="icon-button favorite" aria-label={(saved ? 'Quitar de favoritos ID ' : 'Guardar favorito ID ') + row.id}
       aria-pressed={saved} onClick={() => actions.toggleFavorite(row.key)}>
@@ -78,14 +78,13 @@ function LandCard({ row, actions, rank, flagged, repeated }: {
 
 type Order = 'price-asc' | 'price-desc' | 'area-desc' | 'area-asc' | 'unit-asc' | 'unit-desc' | 'score'
 
-export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKey }: {
+export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKey, onlyFavorites, setOnlyFavorites }: {
   rows: Land[]; ranking: RankedLand[]; actions: LandActions; flagged: Set<string>; repeated: Set<number>; selectionKey: string
+  onlyFavorites: boolean; setOnlyFavorites: (value: boolean) => void
 }) {
   const [order, setOrder] = useState<Order>('price-asc')
-  const [onlyFavorites, setOnlyFavorites] = useState(false)
   const [pagination, setPagination] = useState({ key: '', page: 0 })
   const scores = new Map(ranking.map(row => [row.land.key, row]))
-  const favorites = new Set(actions.favorites)
   const byOrder: Record<Order, (a: Land, b: Land) => number> = {
     'price-asc': (a, b) => a.price - b.price,
     'price-desc': (a, b) => b.price - a.price,
@@ -96,7 +95,7 @@ export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKe
     score: (a, b) => (scores.get(a.key)?.position ?? (scores.get(a.key)?.score != null ? 1 : Infinity))
       - (scores.get(b.key)?.position ?? (scores.get(b.key)?.score != null ? 1 : Infinity)),
   }
-  const ordered = rows.filter(row => !onlyFavorites || favorites.has(row.key))
+  const ordered = [...rows]
     .sort((a, b) => byOrder[order](a, b) || nameOrder.compare(a.id, b.id) || a.row - b.row)
   const last = Math.max(0, Math.ceil(ordered.length / rules.pageSize) - 1)
   const page = pagination.key === selectionKey ? Math.min(last, pagination.page) : 0
@@ -105,15 +104,15 @@ export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKe
 
   return <section id="terrenos" aria-labelledby="catalog-title" className="dashboard-section">
     <SectionTitle id="catalog-title" eyebrow="Anuncios de la base" title={copy.browseTitle}
-      description="Guarda tus favoritos o agrega hasta tres registros a la comparación."
+      description="Usa el corazón para guardar un terreno o pulsa «Comparar» para elegir hasta tres."
       action={<button type="button" className="button ghost" onClick={() => exportLands(rows)} disabled={!rows.length}>
         <Download size={16} aria-hidden="true" /> Exportar filtrados
       </button>} />
     <div className="catalog-toolbar">
       <div><strong>{integer(ordered.length)} registros</strong>{ordered.length > 0 && <small> · Mostrando {page * rules.pageSize + 1}–{page * rules.pageSize + current.length}</small>}</div>
       <div>
-        <button type="button" className="button ghost small" aria-pressed={onlyFavorites} onClick={() => { setOnlyFavorites(value => !value); resetPage() }}>
-          <Heart size={15} aria-hidden="true" /> Favoritos ({actions.favorites.length})
+        <button type="button" className="button ghost small" aria-pressed={onlyFavorites} onClick={() => { setOnlyFavorites(!onlyFavorites); resetPage() }}>
+          <Heart size={15} aria-hidden="true" /> {onlyFavorites ? 'Ver todos' : 'Favoritos (' + actions.favorites.length + ')'}
         </button>
         <label>Ordenar por <select value={order} onChange={event => { setOrder(event.target.value as Order); resetPage() }}>
           <option value="price-asc">Precio: menor primero</option><option value="price-desc">Precio: mayor primero</option>
@@ -123,7 +122,7 @@ export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKe
         </select></label>
       </div>
     </div>
-    {order === 'score' && <p className="catalog-note">Los registros con puntuación aparecen primero. Ajusta los requisitos y los pesos en Recomendaciones.</p>}
+    {order === 'score' && <p className="catalog-note">Los registros con puntuación aparecen primero. Ajusta los requisitos y los pesos en <a href="#recomendaciones">Mis prioridades</a>.</p>}
     {current.length ? <div className="land-grid">
       {current.map(row => <LandCard row={row} key={row.key} actions={actions} rank={scores.get(row.key)}
         flagged={flagged.has(row.key)} repeated={repeated.has(row.row)} />)}

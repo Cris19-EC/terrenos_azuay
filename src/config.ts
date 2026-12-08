@@ -4,13 +4,13 @@ export const copy = {
   brand: 'Terrenos Azuay',
   subtitle: 'Explorador inmobiliario',
   heroTitle: 'Encuentra tu terreno en Azuay',
-  heroDescription: 'Compara precios, superficies y servicios para encontrar terrenos que se ajusten a tu presupuesto y a lo que necesitas.',
-  heroHelp: 'Empieza eligiendo una o varias parroquias en el mapa o en los filtros.',
+  heroDescription: 'Elige dónde buscar y cuánto gastar. Compara hasta tres terrenos y descubre qué cambia si priorizas el espacio, el precio o los servicios.',
+  heroHelp: 'Tus filtros se mantienen al cambiar de sección.',
   mapTitle: 'Explora por parroquia',
   mapHelp: 'Selecciona zonas en el mapa para comparar. Cada área muestra los datos agregados de su parroquia.',
   comparisonTitle: 'Compara las parroquias',
   statsTitle: 'Entender los precios',
-  browseTitle: 'Explora los terrenos',
+  browseTitle: 'Listado de terrenos',
   recommendTitle: 'Encuentra terrenos según tus prioridades',
   auditTitle: 'Calidad y límites de los datos',
   empty: 'No hay registros que coincidan con estos filtros.',
@@ -93,6 +93,14 @@ export const profiles = {
   spend: {
     label: 'Menor gasto',
     weights: { price: 55, unitPrice: 25, area: 5, services: 7, sewer: 5, flat: 3 },
+  },
+  unit: {
+    label: 'Menor costo por m²',
+    weights: { price: 15, unitPrice: 55, area: 10, services: 10, sewer: 7, flat: 3 },
+  },
+  amenities: {
+    label: 'Más servicios',
+    weights: { price: 15, unitPrice: 10, area: 10, services: 32, sewer: 28, flat: 5 },
   },
   space: {
     label: 'Más espacio',

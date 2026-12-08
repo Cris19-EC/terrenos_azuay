@@ -1,12 +1,12 @@
-import { ArrowDownRight, ArrowUpRight, Equal, Scale, SlidersHorizontal, Sparkles, Target } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Equal, Scale, SlidersHorizontal, Target } from 'lucide-react'
 import { useMemo } from 'react'
-import { copy, criteria, profiles, rules, weightLabels, type Criterion, type Weights } from '../config'
+import { copy, criteria, emptyPreferences, profiles, rules, weightLabels, type Criterion, type Weights } from '../config'
 import { toggle } from '../analysis/filters'
 import { integer, meters, number, percent, unit, usd } from '../analysis/format'
 import { bestUnitFirst, cheapestFirst, efficientLands, normalizedWeights, rankLands, type RankedLand } from '../analysis/recommend'
 import { describe } from '../analysis/statistics'
 import type { Land, Preferences } from '../types'
-import { DataTable, Details, Empty, Location, ParishPicker, SectionTitle } from './common'
+import { DataTable, Details, Location, ParishPicker, SectionTitle } from './common'
 import { LandButtons, LandFeatures, LandSpecs, ListingLink, type LandActions } from './Lands'
 
 export type ProfileId = keyof typeof profiles | 'custom'
@@ -65,6 +65,9 @@ export function Recommendations({ candidates, ranking, weights, profile, prefere
     area: describe(candidates.map(row => row.area)).median,
     unit: describe(candidates.map(row => row.unitPrice)).median,
   }
+  const priority = [...criteria].sort((a,b) => fractions[b] - fractions[a])[0]
+  const least = [...candidates].sort(cheapestFirst)[0]
+  const first = ranking[0]
   const options = new Map<string, { land: Land; labels: string[] }>()
 
   function add(land: Land | undefined, label: string) {
@@ -77,17 +80,28 @@ export function Recommendations({ candidates, ranking, weights, profile, prefere
   if (candidates.length === 1) add(candidates[0], 'Única opción que cumple')
   if (candidates.length > 1) {
     if (total > 0) add(ranking[0]?.land, 'Mejor puntuación según tus criterios')
-    add([...candidates].sort(cheapestFirst)[0], 'Menor precio total')
+    add(least, 'Menor precio total')
     add([...candidates].sort(bestUnitFirst)[0], 'Menor precio por m²')
   }
 
+  const confirmed = (row: Land) => [row.services === 'Sí', row.sewer === 'Sí', row.topography === 'Plano'].filter(Boolean).length
+  const mostFeatures = candidates.reduce<Land | undefined>((best, row) =>
+    !best || confirmed(row) > confirmed(best) || (confirmed(row) === confirmed(best) && cheapestFirst(row, best) < 0) ? row : best, undefined)
+  const summary = candidates.length === 0 ? 'Ningún registro cumple estos requisitos adicionales. Puedes quitarlos sin perder los filtros generales.'
+    : candidates.length === 1 ? 'Solo el ID ' + least.id + ' cumple los requisitos. No hay otra opción con la que compararlo.'
+    : (total ? 'El ID ' + first.land.id + ' tiene la mayor puntuación (' + number(first.score) + '/100). ' : 'Sin pesos no se asignan puntuaciones. ') +
+      'El menor precio es ' + usd(least.price) + ' (ID ' + least.id + '). ' +
+      (mostFeatures && confirmed(mostFeatures) > confirmed(least) ?
+        'El ID ' + mostFeatures.id + ' reúne ' + confirmed(mostFeatures) + ' de 3 características frente a ' + confirmed(least) +
+        ' del más económico, por ' + usd(mostFeatures.price - least.price) + ' adicionales.' :
+        'Esa opción también reúne el máximo de características declaradas en esta selección (' + confirmed(least) + ' de 3).')
   return <section id="recomendaciones" aria-labelledby="recommend-title" className="dashboard-section">
     <SectionTitle id="recommend-title" eyebrow="Ayuda para decidir" title={copy.recommendTitle}
       description="Define qué debe cumplir el terreno y luego ajusta qué tan importante es cada característica para ti." />
     <div className="recommend-controls">
       <div className="card criteria-panel">
         <h3><Target size={19} aria-hidden="true" /> Requisitos obligatorios</h3>
-        <p>Se aplican a los resultados de los filtros generales.</p>
+        <p>Se aplican solo a las recomendaciones y al puntaje del listado.</p>
         <div className="range-inputs">
           <label>Presupuesto máximo (USD)<input value={preferences.maxPrice} placeholder="Sin tope" type="number" min={0} step="any"
             onChange={event => setPreferences({ maxPrice: event.target.value })} /></label>
@@ -105,10 +119,11 @@ export function Recommendations({ candidates, ranking, weights, profile, prefere
           <label><input type="checkbox" checked={preferences.sewer} onChange={event => setPreferences({ sewer: event.target.checked })} /> Exigir alcantarillado</label>
           <label><input type="checkbox" checked={preferences.flat} onChange={event => setPreferences({ flat: event.target.checked })} /> Exigir topografía plana</label>
         </div>
+        <button type="button" className="text-button clear-requirements" onClick={() => setPreferences(emptyPreferences())}>Quitar requisitos adicionales</button>
       </div>
       <div className="card criteria-panel weight-panel">
         <h3><SlidersHorizontal size={19} aria-hidden="true" /> Tus prioridades</h3>
-        <p>Elige un perfil y ajusta sus pesos si lo necesitas.</p>
+        <p>Elige un perfil o mueve las barras. Cuanto mayor sea el porcentaje, más pesa ese criterio en la puntuación.</p>
         <div className="profile-pills" role="group" aria-label="Perfiles de recomendación">
           {(Object.keys(profiles) as Exclude<ProfileId, 'custom'>[]).map(key => <button type="button" className="button ghost small"
             key={key} aria-pressed={profile === key} onClick={() => chooseProfile(key)}>{profiles[key].label}</button>)}
@@ -131,12 +146,16 @@ export function Recommendations({ candidates, ranking, weights, profile, prefere
         </Details>
       </div>
     </div>
-    <div className="result-heading">
-      <h3><Sparkles size={21} aria-hidden="true" /> Opciones destacadas</h3>
+    <section className="findings card recommendation-summary">
+    <div className="overview-title">
+      <h2>¿Qué nos dicen estos resultados?</h2>
       <span data-testid="candidate-count" role="status">{integer(candidates.length)} {candidates.length === 1 ? 'registro cumple' : 'registros cumplen'}</span>
     </div>
-    {!candidates.length ? <div className="card"><Empty title="Ningún registro cumple los requisitos."
-      description="Prueba aumentar el presupuesto, reducir la superficie mínima o ampliar las parroquias aceptables." /></div> :
+    <p role="status">{summary}</p>
+    {candidates.length > 1 && <p>Contamos servicios básicos, alcantarillado y topografía plana. Un dato ausente no suma puntos. Confirma las conexiones, el acceso y el precio antes de elegir.</p>}
+    {!candidates.length && <button type="button" className="button ghost" onClick={() => setPreferences(emptyPreferences())}>Ver opciones sin requisitos adicionales</button>}
+    </section>
+    {candidates.length > 0 &&
       <div className="recommend-grid">
         {Array.from(options.values()).map(({ land, labels }) => {
           const ranked = byKey.get(land.key)
@@ -149,7 +168,8 @@ export function Recommendations({ candidates, ranking, weights, profile, prefere
             </div>
             <LandSpecs row={land} />
             <LandFeatures row={land} />
-            <p className="recommend-reason"><strong>{candidates.length > 1 ? 'A favor' : 'Datos de la opción'}</strong> {reasons.positive.join(' · ')}.</p>
+            <p className="recommend-reason"><strong>{candidates.length > 1 ? 'Por qué destaca' : 'Datos de la opción'}</strong> {reasons.positive.join(' · ')}.</p>
+            {ranked?.score != null && <p className="recommend-reason"><strong>Según tus prioridades</strong> {weightLabels[priority]} aporta {number(ranked.points[priority])} de {number(100 * fractions[priority])} puntos posibles. Cumple {confirmed(land)} de las 3 características declaradas.</p>}
             <p className="recommend-reason"><strong>Por revisar</strong> {reasons.tradeoffs.join(' ')}</p>
             {ranked?.score != null && candidates.length > 1 && <Details title="Ver desglose de puntos">
               <WeightBreakdown ranked={ranked} fractions={fractions} />

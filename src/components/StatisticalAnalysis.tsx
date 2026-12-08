@@ -84,8 +84,8 @@ function relatedByConstruction(fields: ModelField[]) {
   return fields.some(isUnitPrice) && (fields.includes('price') || fields.includes('area') || fields.filter(isUnitPrice).length > 1)
 }
 
-export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggleParish, active, selection, update, duplicateGroups }: {
-  rows: Land[]; rejected: number; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void; active: boolean; duplicateGroups: number[][]
+export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggleParish, active, page, selection, update, duplicateGroups }: {
+  rows: Land[]; rejected: number; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void; active: boolean; page: string; duplicateGroups: number[][]
   selection: AnalysisSelection; update: (selection: Partial<AnalysisSelection>) => void
 }) {
   const { pearsonX, pearsonY, target, predictors } = selection
@@ -106,18 +106,22 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
     update({ predictors: predictors.includes(field) ? predictors.filter(key => key !== field) : [...predictors, field] })
   }
 
+  const firstStep = page === 'estadisticas'
+  const explanations: Record<string, string> = {
+    'simulador-regresion': 'Mueve los controles para ver cómo cambia la recta. Un residuo positivo indica que el valor observado supera la estimación.',
+    'funcion-costo': 'El punto más bajo indica los parámetros que minimizan el error. Arrastra la superficie para girarla o usa las flechas del teclado.',
+    validacion: 'Compara el error de la recta con el de usar solo el promedio. Un error menor en datos reservados indica una mejor estimación en esta prueba.',
+  }
   return <section className="model-section" aria-labelledby="model-title">
     <SectionTitle id="model-title" eyebrow="Análisis de los terrenos" title={studySelected ? 'Metraje y valor económico' : 'Explora la relación entre variables'}
-      description={studySelected ? '¿Cuánto cambia el valor anunciado según la superficie del terreno?' : 'Compara dos medidas o estudia otras explicativas con los filtros activos.'}
+      description={!firstStep ? explanations[page] ?? '' : studySelected ? '¿Cuánto cambia el valor anunciado según la superficie del terreno?' : 'Compara dos medidas o estudia otras explicativas con los filtros activos.'}
       action={!studySelected && <button type="button" className="button ghost small" onClick={() => update(initialAnalysis)}>Volver a metraje y precio</button>} />
+    <div hidden={!firstStep}>
     {studySelected && <dl className="study-variables">
       <div><dt>X · Explicativa cuantitativa</dt><dd>Metraje del terreno (m²)</dd></div>
       <div><dt>Y · Respuesta cuantitativa</dt><dd>Precio total anunciado (USD)</dd></div>
     </dl>}
-    {fit.ok && <nav className="study-nav" aria-label="Partes del análisis">
-      <a href="#simulador-regresion">Recta y parámetros</a><a href="#funcion-costo">Función de costo</a>
-      <a href="#analisis-residuos">Residuos</a><a href="#validacion">Validación y conclusión</a>
-    </nav>}
+    <p className="model-note model-primer">Pearson resume la dirección y la fuerza de la relación. La regresión estima cuánto cambia el valor elegido. Ninguna prueba que una variable cause la otra.</p>
     <div className="model-panels">
       <article className="card model-card" aria-labelledby="pearson-title">
         <h3 id="pearson-title">Covarianza y correlación de Pearson</h3>
@@ -193,7 +197,10 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
         <li>Los resultados describen los registros filtrados. La causalidad requiere otro diseño de estudio y la capacidad predictiva requiere datos de validación.</li>
       </ul>
     </Details>
-    {fit.ok && validation ? <RegressionCharts fit={fit} validation={validation} parishes={parishes} selected={selected} toggleParish={toggleParish} />
+    {fit.ok && <a className="button" href="#simulador-regresion">Probar la recta y ver los residuos →</a>}
+    </div>
+    {!firstStep && !fit.ok && <p className="model-warning card">{fit.message} <a href="#estadisticas">Revisar variables y modelo</a></p>}
+    {fit.ok && validation ? <div hidden={firstStep}><RegressionCharts page={page} fit={fit} validation={validation} parishes={parishes} selected={selected} toggleParish={toggleParish} /></div>
       : <p className="model-graphs-empty">Cuando la selección permita ajustar un modelo, aquí aparecerán la recta, las curvas de error y la superficie.</p>}
   </section>
 }
