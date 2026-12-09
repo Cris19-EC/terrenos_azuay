@@ -219,9 +219,11 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
           chooseProfile={next => { setProfile(next); setWeights(profiles[next].weights) }}
           changeWeight={(key: Criterion, value: number) => { setProfile('custom'); setWeights(current => ({ ...current, [key]: value })) }} />
       </div>
-      {compared.length > 0 && <a className="compare-dock button" href="#comparacion">
-        <GitCompareArrows size={17} aria-hidden="true" /> Comparar ({compared.length}/{rules.compareLimit}) <ArrowRight size={16} aria-hidden="true" />
-      </a>}
+      {compared.length > 0 && <div className="compare-dock-wrap">
+        <a className="compare-dock button" href="#comparacion">
+          <GitCompareArrows size={17} aria-hidden="true" /> Comparar ({compared.length}/{rules.compareLimit}) <ArrowRight size={16} aria-hidden="true" />
+        </a>
+      </div>}
     </div>
 
     <div hidden={view !== 'compare'} id="comparar">

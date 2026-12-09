@@ -1,6 +1,6 @@
-import { AlertTriangle, ArrowUpRight, Check, Download, GitCompareArrows, Heart, Ruler, Tag, X } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Check, Download, GitCompareArrows, Heart, Ruler, Search, Tag, X } from 'lucide-react'
 import { useState, type CSSProperties } from 'react'
-import { copy, parishStyle, rules } from '../config'
+import { copy, keyOf, parishStyle, rules } from '../config'
 import { integer, meters, nameOrder, number, unit, usd } from '../analysis/format'
 import type { RankedLand } from '../analysis/recommend'
 import type { Land } from '../types'
@@ -78,12 +78,26 @@ function LandCard({ row, actions, rank, flagged, repeated }: {
 
 type Order = 'price-asc' | 'price-desc' | 'area-desc' | 'area-asc' | 'unit-asc' | 'unit-desc' | 'score'
 
+function matchesQuery(row: Land, normalizedQuery: string) {
+  if (!normalizedQuery) return true
+  let host = ''
+  if (row.url) {
+    try { host = new URL(row.url).hostname } catch { host = '' }
+  }
+  const haystack = keyOf(['id ' + row.id, row.id, row.parish, row.zone, host].join(' '))
+  return normalizedQuery.split(' ').every(term => haystack.includes(term))
+}
+
 export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKey, onlyFavorites, setOnlyFavorites }: {
   rows: Land[]; ranking: RankedLand[]; actions: LandActions; flagged: Set<string>; repeated: Set<number>; selectionKey: string
   onlyFavorites: boolean; setOnlyFavorites: (value: boolean) => void
 }) {
   const [order, setOrder] = useState<Order>('price-asc')
+  const [query, setQuery] = useState('')
   const [pagination, setPagination] = useState({ key: '', page: 0 })
+  const normalizedQuery = keyOf(query)
+  const pageKey = selectionKey + '|' + normalizedQuery
+  const visible = normalizedQuery ? rows.filter(row => matchesQuery(row, normalizedQuery)) : rows
   const scores = new Map(ranking.map(row => [row.land.key, row]))
   const byOrder: Record<Order, (a: Land, b: Land) => number> = {
     'price-asc': (a, b) => a.price - b.price,
@@ -95,22 +109,36 @@ export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKe
     score: (a, b) => (scores.get(a.key)?.position ?? (scores.get(a.key)?.score != null ? 1 : Infinity))
       - (scores.get(b.key)?.position ?? (scores.get(b.key)?.score != null ? 1 : Infinity)),
   }
-  const ordered = [...rows]
+  const ordered = [...visible]
     .sort((a, b) => byOrder[order](a, b) || nameOrder.compare(a.id, b.id) || a.row - b.row)
   const last = Math.max(0, Math.ceil(ordered.length / rules.pageSize) - 1)
-  const page = pagination.key === selectionKey ? Math.min(last, pagination.page) : 0
+  const page = pagination.key === pageKey ? Math.min(last, pagination.page) : 0
   const current = ordered.slice(page * rules.pageSize, (page + 1) * rules.pageSize)
-  const resetPage = () => setPagination({ key: selectionKey, page: 0 })
+  const resetPage = () => setPagination({ key: pageKey, page: 0 })
 
   return <section id="terrenos" aria-labelledby="catalog-title" className="dashboard-section">
     <SectionTitle id="catalog-title" eyebrow="Anuncios de la base" title={copy.browseTitle}
       description="Usa el corazón para guardar un terreno o pulsa «Comparar» para elegir hasta tres."
-      action={<button type="button" className="button ghost" onClick={() => exportLands(rows)} disabled={!rows.length}>
+      action={<button type="button" className="button ghost" onClick={() => exportLands(ordered)} disabled={!ordered.length}>
         <Download size={16} aria-hidden="true" /> Exportar filtrados
       </button>} />
     <div className="catalog-toolbar">
-      <div><strong>{integer(ordered.length)} registros</strong>{ordered.length > 0 && <small> · Mostrando {page * rules.pageSize + 1}–{page * rules.pageSize + current.length}</small>}</div>
+      <div><strong>{integer(ordered.length)} {ordered.length === 1 ? 'registro' : 'registros'}</strong>{ordered.length > 0 && <small> · Mostrando {page * rules.pageSize + 1}–{page * rules.pageSize + current.length}</small>}</div>
       <div>
+        <div className="catalog-search">
+          <Search size={15} aria-hidden="true" />
+          <input type="search" value={query} placeholder="Buscar por ID, parroquia o portal…"
+            aria-label="Buscar terrenos por ID, parroquia, zona o portal"
+            onChange={event => {
+              const next = event.target.value
+              setQuery(next)
+              setPagination({ key: selectionKey + '|' + keyOf(next), page: 0 })
+            }} />
+          {query && <button type="button" className="icon-button search-clear" aria-label="Limpiar búsqueda"
+            onClick={() => { setQuery(''); setPagination({ key: selectionKey + '|', page: 0 }) }}>
+            <X size={14} aria-hidden="true" />
+          </button>}
+        </div>
         <button type="button" className="button ghost small" aria-pressed={onlyFavorites} onClick={() => { setOnlyFavorites(!onlyFavorites); resetPage() }}>
           <Heart size={15} aria-hidden="true" /> {onlyFavorites ? 'Ver todos' : 'Favoritos (' + actions.favorites.length + ')'}
         </button>
@@ -126,9 +154,12 @@ export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKe
     {current.length ? <div className="land-grid">
       {current.map(row => <LandCard row={row} key={row.key} actions={actions} rank={scores.get(row.key)}
         flagged={flagged.has(row.key)} repeated={repeated.has(row.row)} />)}
-    </div> : <div className="card"><Empty title={onlyFavorites ? 'No hay favoritos entre los resultados.' : copy.empty}
-      description={onlyFavorites ? 'Quita ese filtro o guarda un terreno con el corazón.' : copy.emptyHelp} /></div>}
-    {last > 0 && <Pagination page={page} last={last} onChange={value => setPagination({ key: selectionKey, page: value })} />}
+    </div> : <div className="card"><Empty
+      title={normalizedQuery ? 'No hay registros que coincidan con «' + query.trim() + '».' : onlyFavorites ? 'No hay favoritos entre los resultados.' : copy.empty}
+      description={normalizedQuery ? 'Prueba con otro ID, parroquia o limpia la búsqueda.' : onlyFavorites ? 'Quita ese filtro o guarda un terreno con el corazón.' : copy.emptyHelp}
+      action={normalizedQuery ? <button type="button" className="button ghost small" onClick={() => setQuery('')}>Limpiar búsqueda</button> : undefined}
+    /></div>}
+    {last > 0 && <Pagination page={page} last={last} onChange={value => setPagination({ key: pageKey, page: value })} />}
   </section>
 }
 

@@ -98,7 +98,7 @@ export function ActiveFilters({ filters, setFilters, reset, onlyFavorites, clear
     <button className="button ghost filter-toggle" type="button" onClick={onToggle} aria-expanded={open} aria-controls="filtros">
       <Filter size={16} aria-hidden="true" />{open ? 'Ocultar filtros' : 'Filtros'}{chips.length > 0 && ' (' + chips.length + ')'}<ChevronDown size={15} aria-hidden="true" />
     </button>
-    <span className="result-count" role="status"><strong>{integer(count)}</strong> de {integer(total)} registros</span>
+    <span className="result-count" role="status"><strong>{integer(count)}</strong> de {integer(total)} {total === 1 ? 'registro' : 'registros'}</span>
     <div className="active-filters" role="group" aria-label="Filtros activos">
       {chips.map(chip => <button type="button" className="active-chip" key={chip.label} onClick={chip.remove} aria-label={'Quitar filtro ' + chip.label}>
         {chip.label === 'Solo favoritos' && <Heart size={13} aria-hidden="true" />}{chip.label}<X size={14} aria-hidden="true" />

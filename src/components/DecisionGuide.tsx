@@ -10,7 +10,7 @@ import { Dot } from './common'
 
 const guide = [
   { icon: ListFilter, title: 'Explorar y filtrar', href: '#explorar', help: 'Elige parroquias, presupuesto y superficie.' },
-  { icon: GitCompareArrows, title: 'Comparar opciones', href: '#comparar', help: 'Revisa terrenos individuales o cifras por parroquia.' },
+  { icon: GitCompareArrows, title: 'Comparar opciones', href: '#comparacion', help: 'Revisa terrenos individuales o cifras por parroquia.' },
   { icon: SlidersHorizontal, title: 'Elegir según mis prioridades', href: '#recomendaciones', help: 'Indica qué valoras y revisa las opciones que destacan.' },
   { icon: ChartNoAxesCombined, title: 'Entender los precios', href: '#estadisticas', help: 'Descubre qué relación hay entre metraje y precio.' },
 ]
@@ -28,7 +28,7 @@ export function Overview({ groups, select }: { groups: ParishSummary[]; select: 
       <div className="overview-title"><h2>Registros por parroquia</h2><a href="#mapa" className="text-button"><MapPinned size={16} aria-hidden="true" /> Ver mapa</a></div>
       <p>Selecciona una barra para explorar solo esa parroquia con los demás filtros.</p>
       <div className="overview-bars">{sorted.map(group =>
-        <a href="#explorar" key={group.name} onClick={() => select(group.name)} aria-label={'Explorar ' + group.name + ', ' + group.count + ' registros'}>
+        <a href="#explorar" key={group.name} onClick={() => select(group.name)} aria-label={'Explorar ' + group.name + ', ' + group.count + (group.count === 1 ? ' registro' : ' registros')}>
           <span>{group.name}</span><Bar value={group.count} maximum={sorted[0].count} parish={group.name} /><strong>{integer(group.count)}</strong>
         </a>)}</div>
       {sorted.length > 0 && sorted.length <= 3 && <div className="overview-detail">

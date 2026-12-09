@@ -1,4 +1,5 @@
 import { geoIdentity, geoPath } from 'd3-geo'
+import { scaleQuantile } from 'd3-scale'
 import { LocateFixed, MapPin, Minus, Plus } from 'lucide-react'
 import { useMemo, useState, type CSSProperties } from 'react'
 import type { FeatureCollection, MultiPolygon, Polygon } from 'geojson'
@@ -70,19 +71,33 @@ export function ParishMap({ geo, error, options, allSummaries, summaries, select
   const total = withRecords.reduce((sum, group) => sum + group.count, 0)
   const maxCount = Math.max(0, ...withRecords.map(group => group.count))
   const leading = withRecords.filter(group => group.count === maxCount)
+  const unitValues = withRecords.map(group => group.unit.median).filter((v): v is number => v !== null).sort((a, b) => a - b)
+  const minUnit = unitValues[0] ?? 0
+  const maxUnit = unitValues[unitValues.length - 1] ?? 0
+  const unitScale = unitValues.length >= 2 && minUnit < maxUnit
+    ? scaleQuantile<number>().domain(unitValues).range([0, 1, 2, 3])
+    : null
+  const unitThresholds = unitScale ? unitScale.quantiles() : []
+  const unitBounds = [minUnit, ...unitThresholds, maxUnit]
 
   function fill(name: string) {
     const summary = byName.get(name)
     if (!included(name)) return mapColors.outside
     if (!summary?.count) return mapColors.missing
     if (!legend) return parishStyle(name).color
+    if (mode === 'unitPrice') {
+      const current = value(summary)
+      if (current === null) return mapColors.missing
+      const classIndex = unitScale ? (unitScale(current) ?? 2) : 2
+      return legend[classIndex]
+    }
     const classIndex = Math.min(3, Math.max(0, Math.ceil(4 * (value(summary) ?? 0) / (max || 1)) - 1))
     return legend[classIndex]
   }
 
   const hoverSummary = active ? possible.get(active) : undefined
   const hoverContent = hoverSummary
-    ? number(hoverSummary.count) + ' registros · ' + (hoverSummary.unit.median === null ? 'Sin precio mediano' : unit(hoverSummary.unit.median)) +
+    ? number(hoverSummary.count) + (hoverSummary.count === 1 ? ' registro · ' : ' registros · ') + (hoverSummary.unit.median === null ? 'Sin precio mediano' : unit(hoverSummary.unit.median)) +
       (!included(hoverSummary.name) ? ' · Fuera de la selección (aplican los demás filtros)' : '')
     : 'Pasa el cursor o enfoca una parroquia para consultar sus cifras.'
 
@@ -113,7 +128,8 @@ export function ParishMap({ geo, error, options, allSummaries, summaries, select
               const name = row.properties.name
               const hasData = options.includes(name)
               const isSelected = selectedSet.has(name)
-              const label = name + ': ' + (byName.get(name)?.count ?? 0) + ' registros en la selección'
+              const count = byName.get(name)?.count ?? 0
+              const label = name + ': ' + count + (count === 1 ? ' registro en la selección' : ' registros en la selección')
               return <path key={name} className={'parish-shape' + (isSelected ? ' selected' : '')}
                 d={map.path(row) ?? ''} fillRule="evenodd" fill={fill(name)} stroke={parishStyle(name).color}
                 tabIndex={hasData ? 0 : undefined} role={hasData ? 'button' : undefined} aria-label={hasData ? label : name}
@@ -153,8 +169,17 @@ export function ParishMap({ geo, error, options, allSummaries, summaries, select
       <div>{active && <strong>{active} </strong>}{hoverContent}</div>
     </div>
     {legend && <div className="ramp-legend" aria-label="Escala de color">
-      <span>0</span><div>{legend.map(color => <span key={color} style={{ backgroundColor: color }} />)}</div>
-      <span>{number(max)} {mode === 'count' ? 'registros' : 'USD/m²'}</span><span className="ramp-missing">Gris · sin datos o fuera de la selección</span>
+      {mode === 'unitPrice' ? <>
+        <span>{number(minUnit)}</span>
+        <div>{legend.map((color, i) => <span key={color} style={{ backgroundColor: color }}
+          title={unitScale ? `${number(unitBounds[i])} – ${number(unitBounds[i + 1])} USD/m²` : unit(minUnit)} />)}</div>
+        <span>{number(maxUnit)} USD/m²</span>
+        <span className="ramp-note">Escala por cuartiles</span>
+        <span className="ramp-missing">Gris · sin datos o fuera de la selección</span>
+      </> : <>
+        <span>0</span><div>{legend.map(color => <span key={color} style={{ backgroundColor: color }} />)}</div>
+        <span>{number(max)} {max === 1 ? 'registro' : 'registros'}</span><span className="ramp-missing">Gris · sin datos o fuera de la selección</span>
+      </>}
     </div>}
     <div className="map-legend" role="group" aria-label="Seleccionar desde la leyenda">
       {options.map(name => <button type="button" key={name} onClick={() => toggleParish(name)}
