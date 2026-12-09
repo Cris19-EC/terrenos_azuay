@@ -4,6 +4,7 @@ import { correlate, fitRegression, pearsonDescription, validateSimpleRegression,
 import { categoryKeys, initialAnalysis, isNumeric, modelFields, modelRules, numericFields, numericKeys, numericLabel, type AnalysisSelection, type ModelField, type NumericField } from '../analysis/regressionFields'
 import type { Land } from '../types'
 import { DataTable, Details, SectionTitle } from './common'
+import { DispersionPanel } from './DispersionPanel'
 import { coefficientUnit, describeCoefficient, linearEquation, RegressionCharts } from './RegressionCharts'
 
 function NumericSelect({ label, value, omit, onChange }: {
@@ -108,6 +109,7 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
 
   const firstStep = page === 'estadisticas'
   const explanations: Record<string, string> = {
+    dispersion: 'Analiza la variabilidad de ambas variables con rango, varianza, desviación estándar y coeficiente de variación.',
     'simulador-regresion': 'Mueve los controles para ver cómo cambia la recta. Un residuo positivo indica que el valor observado supera la estimación.',
     'funcion-costo': 'El punto más bajo indica los parámetros que minimizan el error. Arrastra la superficie para girarla o usa las flechas del teclado.',
     validacion: 'Compara el error de la recta con el de usar solo el promedio. Un error menor en datos reservados indica una mejor estimación en esta prueba.',
@@ -197,10 +199,19 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
         <li>Los resultados describen los registros filtrados. La causalidad requiere otro diseño de estudio y la capacidad predictiva requiere datos de validación.</li>
       </ul>
     </Details>
-    {fit.ok && <a className="button" href="#simulador-regresion">Probar la recta y ver los residuos →</a>}
+    <div className="next-action">
+      <span className="next-hint">Siguiente paso del análisis</span>
+      <div className="next-buttons">
+        <a className="button" href="#dispersion">Ver medidas de dispersión →</a>
+        {fit.ok && <a className="button ghost" href="#simulador-regresion">Probar la recta y ver los residuos →</a>}
+      </div>
     </div>
-    {!firstStep && !fit.ok && <p className="model-warning card">{fit.message} <a href="#estadisticas">Revisar variables y modelo</a></p>}
-    {fit.ok && validation ? <div hidden={firstStep}><RegressionCharts page={page} fit={fit} validation={validation} parishes={parishes} selected={selected} toggleParish={toggleParish} /></div>
-      : <p className="model-graphs-empty">Cuando la selección permita ajustar un modelo, aquí aparecerán la recta, las curvas de error y la superficie.</p>}
+    </div>
+    <div hidden={page !== 'dispersion'}>
+      <DispersionPanel rows={rows} xField={pearsonX} yField={pearsonY} />
+    </div>
+    {!firstStep && page !== 'dispersion' && !fit.ok && <p className="model-warning card">{fit.message} <a href="#estadisticas">Revisar variables y modelo</a></p>}
+    {fit.ok && validation ? <div hidden={firstStep || page === 'dispersion'}><RegressionCharts page={page} fit={fit} validation={validation} parishes={parishes} selected={selected} toggleParish={toggleParish} /></div>
+      : !firstStep && page !== 'dispersion' && <p className="model-graphs-empty">Cuando la selección permita ajustar un modelo, aquí aparecerán la recta, las curvas de error y la superficie.</p>}
   </section>
 }

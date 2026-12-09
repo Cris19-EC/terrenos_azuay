@@ -367,8 +367,22 @@ export function RegressionCharts({ page, fit, validation, parishes, selected, to
         <ParishPicker parishes={parishes} selected={selected} onToggle={toggleParish} name="Filtrar por parroquia desde el ajuste" /></div>
     </div>
     <ModelVisuals page={page} key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation} />
-    <div className="next-action">{page === 'simulador-regresion' ? <a href="#funcion-costo" className="button">Explorar la función de costo →</a> :
-      page === 'funcion-costo' ? <a href="#validacion" className="button">Ver validación y conclusión →</a> :
-      <a href="#estadisticas" className="button ghost">Volver a variables y modelo</a>}</div>
+    <div className="next-action">
+      <span className="next-hint">{page === 'simulador-regresion' ? 'Siguiente paso: analiza cómo varía el error con θ₀ y θ₁'
+        : page === 'funcion-costo' ? 'Siguiente paso: revisa la capacidad predictiva y conclusiones'
+        : 'Explora los gráficos descriptivos o vuelve al inicio del análisis'}</span>
+      <div className="next-buttons">
+        {page === 'simulador-regresion' ? <>
+          <a href="#dispersion" className="button ghost">← Dispersión</a>
+          <a href="#funcion-costo" className="button">Explorar la función de costo →</a>
+        </> : page === 'funcion-costo' ? <>
+          <a href="#simulador-regresion" className="button ghost">← Recta y residuos</a>
+          <a href="#validacion" className="button">Ver validación y conclusión →</a>
+        </> : <>
+          <a href="#estadisticas" className="button ghost">← Variables y modelo</a>
+          <a href="#entender-precios" className="button">Ver precios y servicios →</a>
+        </>}
+      </div>
+    </div>
   </div>
 }

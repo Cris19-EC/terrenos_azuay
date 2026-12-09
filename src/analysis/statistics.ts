@@ -87,3 +87,32 @@ export function summarizeParishes(rows: Land[], names: string[]) {
 
 export type ParishSummary = ReturnType<typeof summarizeParishes>[number]
 export type OutlierReport = ReturnType<typeof findOutliers>
+
+export interface DispersionStats {
+  n: number
+  min: number | null
+  max: number | null
+  range: number | null
+  mean: number | null
+  median: number | null
+  variance: number | null
+  stdDev: number | null
+  cv: number | null
+}
+
+export function dispersion(values: number[]): DispersionStats {
+  const ordered = sorted(values)
+  const n = ordered.length
+  if (!n) return { n: 0, min: null, max: null, range: null, mean: null, median: null, variance: null, stdDev: null, cv: null }
+  const min = ordered[0]
+  const max = ordered[n - 1]
+  const range = max - min
+  const mean = ordered.reduce((sum, v) => sum + v / n, 0)
+  const median = quantile(ordered, 0.5)
+  if (n < 2) return { n, min, max, range, mean, median, variance: null, stdDev: null, cv: null }
+  const sqSum = ordered.reduce((sum, v) => sum + (v - mean) ** 2, 0)
+  const variance = sqSum / (n - 1)
+  const stdDev = Math.sqrt(variance)
+  const cv = mean > 0 ? stdDev / mean : null
+  return { n, min, max, range, mean, median, variance, stdDev, cv }
+}

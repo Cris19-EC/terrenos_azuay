@@ -24,8 +24,8 @@ const sections = {
   explore: { title: 'Explorar terrenos', icon: MapIcon, pages: { explorar: 'Listado', mapa: 'Mapa', recomendaciones: 'Mis prioridades' } },
   compare: { title: 'Comparar', icon: GitCompareArrows, pages: { comparacion: 'Terrenos', parroquias: 'Parroquias' } },
   analysis: { title: 'Análisis estadístico', icon: ChartNoAxesColumn, pages: {
-    estadisticas: 'Variables y modelo', 'simulador-regresion': 'Recta y residuos', 'funcion-costo': 'Costo y superficie 3D',
-    validacion: 'Validación y conclusión', 'entender-precios': 'Precios y servicios',
+    estadisticas: 'Variables y modelo', dispersion: 'Dispersión', 'simulador-regresion': 'Recta y residuos',
+    'funcion-costo': 'Costo y superficie 3D', validacion: 'Validación y conclusión', 'entender-precios': 'Precios y servicios',
   } },
 } as const
 type DashboardView = keyof typeof sections
@@ -180,11 +180,14 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
     ranges.some(({ key }) => filters[key].some(Boolean))
 
   return <>
-    {view === 'summary' ? <Hero records={records} geo={geo} /> :
+    {view === 'summary' ? <Hero records={records} geo={geo} /> : <>
       <div className="page-heading">
         <h1>{sections[view].title}</h1>
+      </div>
+      <div className="subnav-bar">
         <Subnav route={route} compared={compared.length} />
-      </div>}
+      </div>
+    </>}
     {(view !== 'summary' || filtered) && <section className="filter-hub card" aria-label="Filtros de todo el dashboard">
       <ActiveFilters {...shared} count={records.length} total={dataset.records.length} open={open}
         onToggle={() => setPanelsOpen(state => ({ ...state, [current]: !open }))} />
@@ -211,7 +214,12 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
         <ParishMap geo={geo} error={geoError} options={parishes} allSummaries={allSummaries} summaries={summaries}
           selected={filters.parishes} toggleParish={toggleParish} />
         <ExploreFindings rows={records} actions={actions} />
-        <a className="button" href="#explorar">Ver listado filtrado <ArrowRight size={16} aria-hidden="true" /></a>
+        <div className="next-action">
+          <span className="next-hint">Explora los anuncios con tu selección actual</span>
+          <div className="next-buttons">
+            <a className="button" href="#explorar">Ver listado filtrado <ArrowRight size={17} aria-hidden="true" /></a>
+          </div>
+        </div>
       </div>
       <div hidden={pages.explore !== 'recomendaciones' || !records.length}>
         <Recommendations candidates={candidates} ranking={ranking} weights={weights} profile={profile} preferences={preferences} parishes={parishes} actions={actions}
@@ -246,7 +254,12 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
         <ComparisonFindings groups={summaries} />
         <ParishComparison groups={summaries} selected={filters.parishes} onToggle={toggleParish} />
       </div>
-      {records.length > 0 && <div className="next-action"><a className="button" href="#recomendaciones">Elegir según mis prioridades <ArrowRight size={16} aria-hidden="true" /></a></div>}
+      {records.length > 0 && <div className="next-action">
+        <span className="next-hint">¿Quieres ponderar precio, superficie y servicios?</span>
+        <div className="next-buttons">
+          <a className="button" href="#recomendaciones">Elegir según mis prioridades <ArrowRight size={17} aria-hidden="true" /></a>
+        </div>
+      </div>}
     </div>
 
     <div id="estadisticas" hidden={view !== 'analysis'}>
@@ -257,6 +270,13 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
       </div>
       <div hidden={pages.analysis !== 'entender-precios'}>
         <Charts rows={records} groups={summaries} outliers={outliers} parishes={parishes} selected={filters.parishes} toggleParish={toggleParish} />
+        <div className="next-action">
+          <span className="next-hint">Continúa explorando el análisis</span>
+          <div className="next-buttons">
+            <a className="button ghost" href="#estadisticas">← Variables y modelo</a>
+            <a className="button" href="#explorar">Explorar terrenos <ArrowRight size={17} aria-hidden="true" /></a>
+          </div>
+        </div>
       </div>
     </div>
   </>
