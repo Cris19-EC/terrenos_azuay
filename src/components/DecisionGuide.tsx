@@ -1,6 +1,7 @@
-import { ArrowRight, ChartNoAxesCombined, Check, GitCompareArrows, ListFilter, MapPinned, Ruler, SlidersHorizontal, Tag, Wallet } from 'lucide-react'
+import { AlertCircle, ArrowRight, ChartNoAxesCombined, Check, CheckCircle2, GitCompareArrows, ListFilter, MapPinned, Ruler, SlidersHorizontal, Sparkles, Tag, Trash2, Wallet } from 'lucide-react'
 import { useState } from 'react'
-import { nameOrder, integer, meters, percent, unit, usd } from '../analysis/format'
+import type { FilterContext } from '../analysis/filters'
+import { nameOrder, integer, meters, number, percent, unit, usd } from '../analysis/format'
 import { bestUnitFirst, cheapestFirst } from '../analysis/recommend'
 import { describe, type ParishSummary } from '../analysis/statistics'
 import { parishStyle, rules } from '../config'
@@ -108,9 +109,27 @@ const measures = {
 } as const
 const keys = Object.keys(measures) as Measure[]
 
+function confirmedCount(row: Land) {
+  return [row.services === 'Sí', row.sewer === 'Sí', row.topography === 'Plano'].filter(Boolean).length
+}
+
+function pickContrasting(rows: Land[]) {
+  if (!rows.length) return []
+  const picked: { land: Land; tag: string }[] = []
+  const cheapest = [...rows].sort(cheapestFirst)[0]
+  picked.push({ land: cheapest, tag: 'Menor precio' })
+  const bestUnit = [...rows].filter(r => r.key !== cheapest.key).sort(bestUnitFirst)[0]
+  if (bestUnit) picked.push({ land: bestUnit, tag: 'Mejor USD/m²' })
+  const third = [...rows]
+    .filter(r => !picked.some(p => p.land.key === r.key))
+    .sort((a, b) => confirmedCount(b) - confirmedCount(a) || b.area - a.area || cheapestFirst(a, b))[0]
+  if (third) picked.push({ land: third, tag: confirmedCount(third) >= 2 ? 'Más completo' : 'Mayor superficie' })
+  return picked
+}
+
 function differences(items: Item[], key: Measure) {
-  const low = items.reduce((a,b) => a[key] <= b[key] ? a : b)
-  const high = items.reduce((a,b) => a[key] >= b[key] ? a : b)
+  const low = items.reduce((a, b) => a[key] <= b[key] ? a : b)
+  const high = items.reduce((a, b) => a[key] >= b[key] ? a : b)
   const fmt = measures[key].format
   if (fmt(high[key]) === fmt(low[key])) return 'Todas las opciones coinciden en ' + fmt(low[key]) + ' a la precisión mostrada.'
   return 'Entre ' + low.name + ' (' + fmt(low[key]) + ') y ' + high.name + ' (' + fmt(high[key]) +
@@ -126,18 +145,30 @@ function compareFacts(item: Item, baselines: Record<Measure, number>, grouped: b
     const label = key === 'price' ? 'en total' : 'de superficie'
     return [{ better, fact: size + (offset > 0 ? ' más ' : ' menos ') + (key === 'unitPrice' ? '' : label) }]
   })
-  const positive = terms.find(t => t.better)
-  const negative = terms.find(t => !t.better)
-  const result = [positive?.fact.trim(), negative?.fact.trim()].filter(Boolean).join(' y ')
-  if (!grouped) return (result ? result + '. ' : 'Las tres medidas coinciden con la referencia. ') + featureNote(item.rows[0])
+  const positiveTerm = terms.find(t => t.better)
+  const negativeTerm = terms.find(t => !t.better)
+  if (!grouped) {
+    const row = item.rows[0]
+    const count = confirmedCount(row)
+    return {
+      badge: `${count}/3 confirmadas`,
+      positive: positiveTerm ? `Destaca por tener ${positiveTerm.fact.trim()} frente a la referencia.` : 'Se ubica en el valor de referencia en sus medidas.',
+      caution: (negativeTerm ? `Cuesta o cede ${negativeTerm.fact.trim()}. ` : '') + featureNote(row),
+    }
+  }
   const services = item.rows.filter(row => row.services === 'Sí').length
   const unknown = item.rows.filter(row => row.services === 'Sin dato').length
-  return (result ? result + '. ' : 'Las tres medidas coinciden con la referencia. ') + 'Servicios declarados en ' +
-    integer(services) + ' de ' + integer(item.rows.length) + ' (' + percent(services/item.rows.length) + ').' +
-    (unknown ? ' Sin dato en ' + integer(unknown) + '.' : '')
+  const pct = percent(services / item.rows.length)
+  return {
+    badge: `${pct} servicios`,
+    positive: (positiveTerm ? `Destaca con ${positiveTerm.fact.trim()} frente a la referencia. ` : '') +
+      `Servicios declarados en ${integer(services)} de ${integer(item.rows.length)} (${pct}).`,
+    caution: (negativeTerm ? `Frente a la referencia: ${negativeTerm.fact.trim()}. ` : 'En equilibrio con la referencia. ') +
+      (unknown ? `Hay ${integer(unknown)} sin dato de servicios.` : 'Sin datos faltantes en servicios.'),
+  }
 }
 
-export function ComparisonFindings({ rows, groups }: { rows?: Land[]; groups?: ParishSummary[] }) {
+export function ComparisonFindings({ rows, groups, filterContext }: { rows?: Land[]; groups?: ParishSummary[]; filterContext?: FilterContext }) {
   const [measure, setMeasure] = useState<Measure>('price')
   const [summary, setSummary] = useState<'median' | 'mean'>('median')
   const grouped = !!groups
@@ -149,62 +180,190 @@ export function ComparisonFindings({ rows, groups }: { rows?: Land[]; groups?: P
   }))
   if (!items.length) return null
   const fmt = measures[measure].format
+  const direction = measures[measure].direction
+  const sortedItems = [...items].sort((a, b) => direction === 'lower' ? a[measure] - b[measure] : b[measure] - a[measure])
   const high = Math.max(...items.map(row => row[measure]))
-  const baselines = Object.fromEntries(keys.map(key => [key, describe(items.map(row => row[key])).median])) as Record<Measure,number>
+  const bestVal = direction === 'lower' ? Math.min(...items.map(r => r[measure])) : Math.max(...items.map(r => r[measure]))
+  const allEqual = items.every(r => r[measure] === bestVal)
+  const baselines = Object.fromEntries(keys.map(key => [key, describe(items.map(row => row[key])).median])) as Record<Measure, number>
+
+  const lowPrice = items.reduce((a, b) => a.price <= b.price ? a : b)
+  const highPrice = items.reduce((a, b) => a.price >= b.price ? a : b)
+  const lowArea = items.reduce((a, b) => a.area <= b.area ? a : b)
+  const highArea = items.reduce((a, b) => a.area >= b.area ? a : b)
+  const lowUnit = items.reduce((a, b) => a.unitPrice <= b.unitPrice ? a : b)
+  const highUnit = items.reduce((a, b) => a.unitPrice >= b.unitPrice ? a : b)
+
   const summaryName = summary === 'median' ? 'medianas' : 'promedios'
-  const legend = grouped ? 'Se comparan ' + summaryName + ' por parroquia. ' + (summary === 'median' ?
-    'La mediana es el valor central de los anuncios ordenados.' : 'El promedio suma los valores y los divide por el número de registros. La tabla inferior conserva las medianas.') :
-    'Cada barra representa los datos de un anuncio individual.'
+  const legend = grouped
+    ? (summary === 'median'
+      ? 'La mediana evita que pocos terrenos muy caros o enormes distorsionen la comparación.'
+      : 'El promedio incluye todos los valores extremos; la tabla inferior conserva las medianas.')
+    : 'Ordenados de mejor a mayor costo/menor espacio según la métrica elegida.'
+
   return <section className="card findings compare-findings" data-testid={grouped ? 'parish-findings' : 'land-findings'}>
-    <div className="overview-title"><h2>¿Qué nos dicen estos resultados?</h2>
-      <div className="guide-selects">
-        {grouped && <label>Mostrar<select value={summary} onChange={e => setSummary(e.target.value as typeof summary)}>
-          <option value="median">Medianas</option><option value="mean">Promedios</option></select></label>}
-        <label>Comparar por<select value={measure} onChange={e => setMeasure(e.target.value as Measure)}>
-          {keys.map(key => <option key={key} value={key}>{measures[key].label}</option>)}</select></label>
+    <div className="overview-title">
+      <div>
+        <h2>¿Qué nos dicen estos resultados?</h2>
+        {filterContext && <p className="compare-scope">{filterContext.label}</p>}
+      </div>
+      <div className="compare-controls">
+        {grouped && <div className="panel-tabs" role="group" aria-label="Tipo de medida">
+          <button type="button" aria-pressed={summary === 'median'} onClick={() => setSummary('median')}>Mediana (recomendada)</button>
+          <button type="button" aria-pressed={summary === 'mean'} onClick={() => setSummary('mean')}>Promedio</button>
+        </div>}
+        <div className="panel-tabs compare-metric-tabs" role="group" aria-label="Comparar por">
+          {keys.map(key => <button key={key} type="button" aria-pressed={measure === key} onClick={() => setMeasure(key)}>
+            {measures[key].label}
+          </button>)}
+        </div>
       </div>
     </div>
     <p>{legend}</p>
+
+    {items.length >= 2 && <div className="verdict-grid" aria-label="Resumen de ganadores por criterio">
+      <article className="verdict-card">
+        <span className="verdict-label"><Wallet size={15} aria-hidden="true" /> Menor desembolso</span>
+        <strong className="verdict-winner">{lowPrice.name} · {usd(lowPrice.price)}</strong>
+        <p className="verdict-detail">
+          {highPrice.price > lowPrice.price
+            ? `Ahorras ${usd(highPrice.price - lowPrice.price)} (${percent((highPrice.price - lowPrice.price) / highPrice.price)}) frente a ${highPrice.name}.`
+            : 'Todas las opciones tienen el mismo precio total.'}
+        </p>
+      </article>
+      <article className="verdict-card">
+        <span className="verdict-label"><Ruler size={15} aria-hidden="true" /> Mayor superficie</span>
+        <strong className="verdict-winner">{highArea.name} · {meters(highArea.area)}</strong>
+        <p className="verdict-detail">
+          {highArea.area > lowArea.area && lowArea.area > 0
+            ? `${number(highArea.area / lowArea.area)}× más espacio (+${meters(highArea.area - lowArea.area)}) que ${lowArea.name}.`
+            : 'Todas las opciones tienen la misma superficie.'}
+        </p>
+      </article>
+      <article className="verdict-card">
+        <span className="verdict-label"><Tag size={15} aria-hidden="true" /> Mejor costo por m²</span>
+        <strong className="verdict-winner">{lowUnit.name} · {unit(lowUnit.unitPrice)}</strong>
+        <p className="verdict-detail">
+          {highUnit.unitPrice > lowUnit.unitPrice && highUnit.unitPrice > 0
+            ? `${percent((highUnit.unitPrice - lowUnit.unitPrice) / highUnit.unitPrice)} menos por m² que ${highUnit.name}.`
+            : 'Todas las opciones tienen el mismo costo por m².'}
+        </p>
+      </article>
+    </div>}
+
     <div className="comparison-visual">
       <figure aria-label={measures[measure].label + (grouped ? ' por parroquia' : ' por terreno')}>
-        {items.map(row => <div className="metric-bar" key={row.key}>
-          <span><Dot parish={row.parish} />{row.name}{grouped && <small> (n = {row.rows.length})</small>}</span>
-          <Bar value={row[measure]} maximum={high} parish={row.parish} /><strong>{fmt(row[measure])}</strong>
-        </div>)}
+        {sortedItems.map(row => {
+          const isBest = items.length > 1 && !allEqual && row[measure] === bestVal
+          const delta = items.length > 1 && !allEqual && !isBest && bestVal > 0
+            ? direction === 'lower'
+              ? `+${integer(((row[measure] - bestVal) / bestVal) * 100)} %`
+              : `−${integer(((bestVal - row[measure]) / bestVal) * 100)} %`
+            : null
+          return <div className="metric-bar" key={row.key}>
+            <span>
+              <Dot parish={row.parish} />{row.name}{grouped && <small> (n = {row.rows.length})</small>}
+              {isBest && <em className="bar-win-badge">Mejor</em>}
+            </span>
+            <Bar value={row[measure]} maximum={high} parish={row.parish} />
+            <strong>{fmt(row[measure])}{delta && <small className="bar-delta">{delta}</small>}</strong>
+          </div>
+        })}
       </figure>
       <div className="comparison-reading" aria-live="polite">
-        <h3>{measures[measure].label}{grouped ? ' · ' + summaryName : ''}</h3>
+        <h3>Lectura clave · {measures[measure].label}{grouped ? ' (' + summaryName + ')' : ''}</h3>
         {items.length > 1 ? <>
           <p>{differences(items, measure)}</p>
-          <p>{measures[measure === 'area' ? 'price' : 'area'].label}. {differences(items, measure === 'area' ? 'price' : 'area')}</p>
+          <p><strong>Contrapeso:</strong> {measures[measure === 'area' ? 'price' : 'area'].label}. {differences(items, measure === 'area' ? 'price' : 'area')}</p>
         </> : <p>{items[0].name} registra {fmt(items[0][measure])}. {grouped ? 'Elige otra parroquia con resultados para comparar.' : 'Agrega otro terreno para comparar.'}</p>}
       </div>
     </div>
+
     {items.length > 1 && <details className="trade-details" open={!grouped || items.length <= 3}>
-      <summary>{items.length === 2 ? 'Ventajas y límites frente a la otra opción' : 'Ventajas y límites frente a la mediana de las ' + items.length + ' opciones mostradas'}</summary>
-      <div>{items.map((item, index) => <p key={item.key}><strong>{item.name}</strong> · {compareFacts(item, items.length === 2 ? items[1 - index] : baselines, grouped)}</p>)}</div>
+      <summary>{items.length === 2 ? 'Ventajas y límites entre estas 2 opciones' : 'Ventajas y límites de cada una de las ' + items.length + ' opciones'}</summary>
+      <div className="trade-cards">{sortedItems.map((item, index) => {
+        const baseline = items.length === 2 ? sortedItems[1 - index] : baselines
+        const info = compareFacts(item, baseline, grouped)
+        return <article className="trade-card" key={item.key}>
+          <div className="trade-card-head">
+            <span><Dot parish={item.parish} /><strong>{item.name}</strong></span>
+            <span className="trade-badge">{info.badge}</span>
+          </div>
+          <p className="trade-point is-pro"><CheckCircle2 size={15} aria-hidden="true" /><span>{info.positive}</span></p>
+          <p className="trade-point is-con"><AlertCircle size={15} aria-hidden="true" /><span>{info.caution}</span></p>
+        </article>
+      })}</div>
     </details>}
     <Review rows={items.flatMap(item => item.rows)} />
   </section>
 }
 
-export function LandPicker({ rows, selected, excluded, actions, reset }: {
-  rows: Land[]; selected: Land[]; excluded: Land[]; actions: LandActions; reset: () => void
+export function LandPicker({ rows, selected, excluded, actions, reset, selectMany }: {
+  rows: Land[]; selected: Land[]; excluded: Land[]; actions: LandActions; reset: () => void; selectMany: (keys: string[]) => void
 }) {
-  const options = rows.filter(row => !actions.compared.includes(row.key)).sort((a,b) => nameOrder.compare(a.id,b.id) || a.row-b.row)
+  const options = rows.filter(row => !actions.compared.includes(row.key)).sort((a, b) => nameOrder.compare(a.id, b.id) || a.row - b.row)
   const full = actions.compared.length >= rules.compareLimit
+  const examples = pickContrasting(rows)
   return <section className="card land-picker">
-    <div><h2>Terrenos individuales</h2><p>Elige hasta tres anuncios. Solo se comparan los que cumplen los filtros.</p></div>
+    <div>
+      <h2>Terrenos individuales</h2>
+      <p>Elige hasta tres anuncios para contrastar precio, espacio, USD/m² y servicios.</p>
+    </div>
     <label>Añadir un terreno
       <select value="" disabled={full || !options.length} onChange={e => { if (e.target.value) actions.toggleCompare(e.target.value) }}>
-        <option value="">{full ? 'Quita uno para cambiar la selección' : 'Selecciona un ID o busca en el listado'}</option>
+        <option value="">{full ? 'Quita uno para cambiar la selección' : 'Selecciona un ID de la lista'}</option>
         {options.map(row => <option key={row.key} value={row.key}>ID {row.id} · {row.parish} · {usd(row.price)} · {meters(row.area)} · fila {row.row}</option>)}
       </select>
     </label>
-    <a href="#explorar" className="button ghost">Ir al listado <ArrowRight size={16} aria-hidden="true" /></a>
-    {(selected.length > 0 || excluded.length > 0) && <div className="chosen-lands">{[...selected,...excluded].map(row =>
-      <button type="button" key={row.key} className="active-chip" onClick={() => actions.toggleCompare(row.key)}
-        aria-label={'Quitar de la selección el ID ' + row.id}>ID {row.id} · {row.parish}{excluded.includes(row) ? ' · Fuera de filtros' : ''} ×</button>)}
-      {excluded.length > 0 && <button className="text-button" type="button" onClick={reset}>Limpiar filtros para ver la selección completa</button>}</div>}
+    <div className="land-picker-actions">
+      {!full && examples.length >= 2 && <button type="button" className="button ghost" onClick={() => selectMany(examples.map(e => e.land.key))}>
+        <Sparkles size={16} aria-hidden="true" /> Probar ejemplo ({examples.length})
+      </button>}
+      <a href="#explorar" className="button ghost">Ir al listado <ArrowRight size={16} aria-hidden="true" /></a>
+    </div>
+    {(selected.length > 0 || excluded.length > 0) && <div className="chosen-lands">
+      {[...selected, ...excluded].map(row =>
+        <button type="button" key={row.key} className="active-chip" onClick={() => actions.toggleCompare(row.key)}
+          aria-label={'Quitar de la selección el ID ' + row.id}>ID {row.id} · {row.parish}{excluded.includes(row) ? ' · Fuera de filtros' : ''} ×</button>)}
+      <button type="button" className="text-button clear-compare" onClick={() => selectMany([])}>
+        <Trash2 size={14} aria-hidden="true" /> Limpiar selección
+      </button>
+      {excluded.length > 0 && <button className="text-button" type="button" onClick={reset}>Limpiar filtros para ver la selección completa</button>}
+    </div>}
+  </section>
+}
+
+export function CompareStarter({ rows, selectMany, toggleCompare }: {
+  rows: Land[]; selectMany: (keys: string[]) => void; toggleCompare: (key: string) => void
+}) {
+  const examples = pickContrasting(rows)
+  return <section className="card compare-starter" aria-labelledby="starter-title">
+    <div className="starter-head">
+      <span className="eyebrow">Guía rápida</span>
+      <h2 id="starter-title">¿Cómo comparar terrenos fácilmente?</h2>
+      <p>Puedes elegirlos desde el listado, en el selector de arriba o probar al instante esta selección contrastante de tus resultados actuales:</p>
+    </div>
+    <ol className="starter-steps">
+      <li><strong>1. Selecciona 2 o 3 terrenos</strong><span>Combina opciones económicas, amplias o con mejores servicios.</span></li>
+      <li><strong>2. Lee el veredicto visual</strong><span>Identifica de un vistazo dónde ahorras más y qué cedes en espacio o servicios.</span></li>
+      <li><strong>3. Revisa la tabla y enlaces</strong><span>Verifica servicios confirmados y abre el anuncio original antes de decidir.</span></li>
+    </ol>
+    {examples.length >= 2 && <>
+      <div className="starter-cards">
+        {examples.map(({ land, tag }) => <article key={land.key} className="starter-card">
+          <span className="starter-tag">{tag}</span>
+          <strong>{usd(land.price)}</strong>
+          <span><Dot parish={land.parish} /> ID {land.id} · {land.parish}</span>
+          <small>{meters(land.area)} · {unit(land.unitPrice)} · {confirmedCount(land)}/3 servicios</small>
+          <button type="button" className="text-button" onClick={() => toggleCompare(land.key)}>+ Añadir este terreno</button>
+        </article>)}
+      </div>
+      <div className="starter-actions">
+        <button type="button" className="button" onClick={() => selectMany(examples.map(e => e.land.key))}>
+          <Sparkles size={17} aria-hidden="true" /> Comparar estos {examples.length} terrenos ahora <ArrowRight size={17} aria-hidden="true" />
+        </button>
+        <a className="button ghost" href="#parroquias">Comparar parroquias <ArrowRight size={16} aria-hidden="true" /></a>
+      </div>
+    </>}
   </section>
 }

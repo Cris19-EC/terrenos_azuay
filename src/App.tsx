@@ -1,6 +1,6 @@
 import { ArrowRight, ChartNoAxesColumn, Database, GitCompareArrows, House, Layers, Map as MapIcon, MapPin, Mountain, Ruler, Upload, Wallet } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from 'react'
-import { copy, emptyFilters, emptyPreferences, profiles, ranges, rules, type Criterion, type Weights } from './config'
+import { copy, emptyFilters, emptyPreferences, parishStyle, profiles, ranges, rules, type Criterion, type Weights } from './config'
 import { applyFilters, describeActiveFilters, toggle, validCandidates } from './analysis/filters'
 import { integer, meters, nameOrder, unit, usd } from './analysis/format'
 import { describe, findOutliers, summarizeParishes } from './analysis/statistics'
@@ -17,7 +17,7 @@ import { Catalog, SideBySide, type LandActions } from './components/Lands'
 import { Recommendations, type ProfileId } from './components/Recommendations'
 import { Quality } from './components/Quality'
 import { ParishPicker } from './components/common'
-import { Overview, ExploreFindings, LandPicker, ComparisonFindings } from './components/DecisionGuide'
+import { CompareStarter, Overview, ExploreFindings, LandPicker, ComparisonFindings } from './components/DecisionGuide'
 
 const sections = {
   summary: { title: 'Resumen', icon: House, pages: { resumen: 'Resumen' } },
@@ -236,22 +236,30 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
 
     <div hidden={view !== 'compare'} id="comparar">
       <div hidden={pages.compare !== 'comparacion'}>
-        <LandPicker rows={records} selected={selectedRows} excluded={excluded} actions={actions} reset={reset} />
+        <LandPicker rows={records} selected={selectedRows} excluded={excluded} actions={actions} reset={reset}
+          selectMany={keys => setCompared(keys.slice(0, rules.compareLimit))} />
         {selectedRows.length ? <>
-          <ComparisonFindings rows={selectedRows} />
+          <ComparisonFindings rows={selectedRows} filterContext={filterContext} />
           <SideBySide rows={selectedRows} toggleCompare={actions.toggleCompare} />
-        </> : records.length > 0 && <section className="card comparison-empty"><h2>¿Qué terrenos quieres comparar?</h2>
-          <p>Selecciona dos o tres ID arriba o pulsa «Comparar» en las fichas del listado. También puedes empezar comparando las parroquias.</p>
-          <a className="button" href="#parroquias">Comparar parroquias <ArrowRight size={16} aria-hidden="true" /></a>
-        </section>}
+        </> : records.length > 0 && <CompareStarter rows={records}
+          selectMany={keys => setCompared(keys.slice(0, rules.compareLimit))} toggleCompare={actions.toggleCompare} />}
       </div>
       <div hidden={pages.compare !== 'parroquias'}>
         <section className="card choose-parishes"><h2>Parroquias de la comparación</h2>
           <p>{filters.parishes.length ? 'Pulsa otro nombre para añadirlo o un nombre marcado para quitarlo.' : 'Se incluyen todas. Elige una o varias para acotar los resultados de todo el dashboard.'}</p>
+          <div className="quick-picks" role="group" aria-label="Atajos de parroquias">
+            <button type="button" className="button ghost small" onClick={() => {
+              const top3 = [...allSummaries].sort((a, b) => b.count - a.count).slice(0, 3).map(g => g.name)
+              updateFilters({ parishes: top3 })
+            }}>Top 3 con más anuncios</button>
+            <button type="button" className="button ghost small" onClick={() => {
+              updateFilters({ parishes: parishes.filter(name => parishStyle(name).canton === 'Cuenca') })
+            }}>Solo cantón Cuenca</button>
+          </div>
           <ParishPicker parishes={parishes} selected={filters.parishes} onToggle={toggleParish}
             onAll={() => updateFilters({ parishes })} onClear={() => updateFilters({ parishes: [] })} name="Parroquias para comparar" />
         </section>
-        <ComparisonFindings groups={summaries} />
+        <ComparisonFindings groups={summaries} filterContext={filterContext} />
         <ParishComparison groups={summaries} selected={filters.parishes} onToggle={toggleParish} />
       </div>
       {records.length > 0 && <div className="next-action">

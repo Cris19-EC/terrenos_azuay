@@ -10,24 +10,58 @@ type Column = {
   label: string
   value: (group: ParishSummary) => number | string | null
   render: (group: ParishSummary) => ReactNode
+  isBest?: (group: ParishSummary) => boolean
 }
-
-const columns: Column[] = [
-  { label: 'Parroquia', value: row => row.name, render: row => <><Dot parish={row.name} />{row.name}</> },
-  { label: 'Registros', value: row => row.count, render: row => integer(row.count) },
-  { label: 'Precio mediano (USD)', value: row => row.price.median, render: row => number(row.price.median) },
-  { label: 'Superficie mediana (m²)', value: row => row.area.median, render: row => number(row.area.median) },
-  { label: 'Mediana (USD/m²)', value: row => row.unit.median, render: row => number(row.unit.median) },
-  ...['Servicios', 'Alcantarillado', 'Planos'].map((label, index): Column => ({
-    label, value: row => row.services[index].ratio,
-    render: row => row.count ? <>{percent(row.services[index].ratio)} <small>({row.services[index].count}/{row.count})</small></> : '—',
-  })),
-]
 
 export function ParishComparison({ groups, selected, onToggle }: {
   groups: ParishSummary[]; selected: string[]; onToggle: (parish: string) => void
 }) {
   const [sort, setSort] = useState({ index: 1, direction: 'desc' as 'asc' | 'desc' })
+  const valid = groups.filter(row => row.count > 0)
+  const comparable = valid.filter(row => row.count >= rules.minimumGroup)
+  const pool = comparable.length >= 2 ? comparable : valid
+
+  const minPrice = pool.length >= 2 ? Math.min(...pool.map(g => g.price.median ?? Infinity)) : null
+  const maxArea = pool.length >= 2 ? Math.max(...pool.map(g => g.area.median ?? -Infinity)) : null
+  const minUnit = pool.length >= 2 ? Math.min(...pool.map(g => g.unit.median ?? Infinity)) : null
+  const tiedPrice = minPrice !== null && pool.every(g => g.price.median === minPrice)
+  const tiedArea = maxArea !== null && pool.every(g => g.area.median === maxArea)
+  const tiedUnit = minUnit !== null && pool.every(g => g.unit.median === minUnit)
+  const inPool = (row: ParishSummary) => pool.some(g => g.name === row.name)
+
+  const columns: Column[] = [
+    { label: 'Parroquia', value: row => row.name, render: row => <><Dot parish={row.name} />{row.name}</> },
+    {
+      label: 'Registros', value: row => row.count,
+      render: row => <>
+        {integer(row.count)}
+        {row.count > 0 && row.count < rules.minimumGroup && <span className="sample-pill" title="Menos de 8 registros: muestra pequeña">muestra pequeña</span>}
+      </>,
+    },
+    {
+      label: 'Precio mediano (USD)', value: row => row.price.median,
+      render: row => number(row.price.median),
+      isBest: row => inPool(row) && !tiedPrice && minPrice !== null && row.price.median === minPrice,
+    },
+    {
+      label: 'Superficie mediana (m²)', value: row => row.area.median,
+      render: row => number(row.area.median),
+      isBest: row => inPool(row) && !tiedArea && maxArea !== null && row.area.median === maxArea,
+    },
+    {
+      label: 'Mediana (USD/m²)', value: row => row.unit.median,
+      render: row => number(row.unit.median),
+      isBest: row => inPool(row) && !tiedUnit && minUnit !== null && row.unit.median === minUnit,
+    },
+    ...['Servicios', 'Alcantarillado', 'Planos'].map((label, index): Column => ({
+      label, value: row => row.services[index].ratio,
+      render: row => row.count ? <div className="table-meter-cell">
+        <span>{percent(row.services[index].ratio)} <small>({row.services[index].count}/{row.count})</small></span>
+        <span className="mini-meter" aria-hidden="true"><span style={{ width: ((row.services[index].ratio ?? 0) * 100) + '%' }} /></span>
+      </div> : '—',
+    })),
+  ]
+
   const active = columns[sort.index]
   const ordered = [...groups].sort((a, b) => {
     const x = active.value(a)
@@ -36,11 +70,10 @@ export function ParishComparison({ groups, selected, onToggle }: {
     const compared = typeof x === 'number' && typeof y === 'number' ? x - y : nameOrder.compare(String(x), String(y))
     return compared * (sort.direction === 'asc' ? 1 : -1) || nameOrder.compare(a.name, b.name)
   })
-  const valid = groups.filter(row => row.count > 0)
 
   return <section id="parroquias" aria-labelledby="comparison-title" className="dashboard-section">
     <SectionTitle id="comparison-title" eyebrow="Ubicación" title={copy.comparisonTitle}
-      description="Las columnas muestran medianas y porcentajes por parroquia. Pulsa un encabezado para ordenar."
+      description="Compara medianas y servicios confirmados por parroquia. Haz clic en un encabezado para ordenar o en una parroquia para filtrarla."
       action={<button type="button" className="button ghost" onClick={() => exportParishes(ordered)} disabled={!valid.length}>
         <Download size={16} aria-hidden="true" /> Exportar comparación
       </button>} />
@@ -55,16 +88,20 @@ export function ParishComparison({ groups, selected, onToggle }: {
               }))}>{column.label}<SortMark active={sort.index === index} direction={sort.direction} /></button>
             </th>)}</tr></thead>
             <tbody>{ordered.map(row => <tr key={row.name}>
-              {columns.map((column, index) => <td key={column.label} className={index === 0 ? 'nowrap' : 'numeric'}>
-                {index === 0 ? <button type="button" className="parish-link" aria-pressed={selected.includes(row.name)}
-                  aria-label={(selected.includes(row.name) ? 'Quitar ' : 'Seleccionar ') + row.name + ' en tabla de parroquias'}
-                  onClick={() => onToggle(row.name)}>{column.render(row)}</button> : column.render(row)}
-              </td>)}
+              {columns.map((column, index) => {
+                const best = column.isBest?.(row)
+                const cls = [index === 0 ? 'nowrap' : 'numeric', best ? 'cell-best' : ''].filter(Boolean).join(' ')
+                return <td key={column.label} className={cls}>
+                  {index === 0 ? <button type="button" className="parish-link" aria-pressed={selected.includes(row.name)}
+                    aria-label={(selected.includes(row.name) ? 'Quitar ' : 'Seleccionar ') + row.name + ' en tabla de parroquias'}
+                    onClick={() => onToggle(row.name)}>{column.render(row)}</button> : column.render(row)}
+                </td>
+              })}
             </tr>)}</tbody>
           </table>
         </div>
-        <p className="table-note">Porcentajes sobre todos los registros de cada parroquia. Los campos sin dato no cuentan como confirmados.
-          {valid.some(row => row.count < rules.minimumGroup) && ' Las parroquias con menos de ' + rules.minimumGroup + ' registros permiten comparaciones menos sólidas.'}</p>
+        <p className="table-note">Los mejores valores entre parroquias comparables se resaltan en verde. Porcentajes sobre todos los registros de cada parroquia (los campos sin dato no cuentan como confirmados).
+          {valid.some(row => row.count < rules.minimumGroup) && ' Las parroquias con menos de ' + rules.minimumGroup + ' registros llevan etiqueta de muestra pequeña.'}</p>
       </>}
     </div>
   </section>

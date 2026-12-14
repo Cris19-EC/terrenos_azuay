@@ -5,7 +5,7 @@ import { integer, meters, nameOrder, number, unit, usd } from '../analysis/forma
 import type { RankedLand } from '../analysis/recommend'
 import type { Land } from '../types'
 import { exportLands } from '../data/csv'
-import { Empty, Location, Pagination, SectionTitle } from './common'
+import { Empty, Dot, Location, Pagination, SectionTitle } from './common'
 
 export interface LandActions {
   favorites: string[]
@@ -163,33 +163,88 @@ export function Catalog({ rows, ranking, actions, flagged, repeated, selectionKe
   </section>
 }
 
-const comparisonFields = [
-  { name: 'Parroquia', value: (row: Land) => row.parish },
-  { name: 'Zona del registro', value: (row: Land) => row.zone },
-  { name: 'Precio', value: (row: Land) => usd(row.price) },
-  { name: 'Superficie', value: (row: Land) => meters(row.area) },
-  { name: 'Precio por m²', value: (row: Land) => unit(row.unitPrice) },
-  { name: 'Servicios básicos', value: (row: Land) => row.services },
-  { name: 'Alcantarillado', value: (row: Land) => row.sewer },
-  { name: 'Topografía', value: (row: Land) => row.topography },
-]
+function StatusPill({ value, positive }: { value: string; positive: string }) {
+  const state = value === positive ? 'yes' : value === 'Sin dato' ? 'unknown' : 'no'
+  const text = value === 'Sin dato' ? 'Por confirmar' : value === positive ? '✓ ' + value : value
+  return <span className="status-pill" data-state={state}>{text}</span>
+}
 
 export function SideBySide({ rows, toggleCompare }: { rows: Land[]; toggleCompare: (key: string) => void }) {
   if (!rows.length) return null
+  const multi = rows.length >= 2
+  const bestPrice = Math.min(...rows.map(r => r.price))
+  const bestArea = Math.max(...rows.map(r => r.area))
+  const bestUnit = Math.min(...rows.map(r => r.unitPrice))
+  const samePrice = rows.every(r => r.price === bestPrice)
+  const sameArea = rows.every(r => r.area === bestArea)
+  const sameUnit = rows.every(r => r.unitPrice === bestUnit)
+
+  const confirmedOf = (row: Land) => [row.services === 'Sí', row.sewer === 'Sí', row.topography === 'Plano'].filter(Boolean).length
+
   return <section className="dashboard-section" id="comparacion" aria-labelledby="side-title">
     <SectionTitle id="side-title" eyebrow={rows.length + ' de ' + rules.compareLimit + ' seleccionados'} title="Comparación lado a lado"
-      description={rows.length === 1 ? 'Agrega otro registro para ver las diferencias.' : 'Consulta el costo y las características de cada registro.'}
+      description={rows.length === 1 ? 'Agrega otro registro para resaltar ganadores y diferencias.' : 'Los valores más convenientes se destacan en verde para facilitar la lectura.'}
       action={<button type="button" className="button ghost" onClick={() => exportLands(rows, 'terrenos-comparados.csv')}>
         <Download size={16} aria-hidden="true" /> Exportar terrenos comparados
       </button>} />
     <div className="card table-scroll" tabIndex={0} role="region" aria-label="Comparación lado a lado">
       <table aria-label="Terrenos seleccionados">
         <thead><tr><th scope="col">Característica</th>{rows.map(row => <th scope="col" key={row.key}>
-          <div className="compare-heading"><strong>ID {row.id}</strong><button type="button" className="icon-button" onClick={() => toggleCompare(row.key)}
-            aria-label={'Quitar ID ' + row.id + ' de la comparación'}><X size={15} aria-hidden="true" /></button></div>
+          <div className="compare-heading">
+            <div className="compare-col-head">
+              <strong><Dot parish={row.parish} /> ID {row.id}</strong>
+              <small className="compare-col-sub">{row.parish} · {row.zone}</small>
+            </div>
+            <button type="button" className="icon-button" onClick={() => toggleCompare(row.key)}
+              aria-label={'Quitar ID ' + row.id + ' de la comparación'}><X size={15} aria-hidden="true" /></button>
+          </div>
         </th>)}</tr></thead>
         <tbody>
-          {comparisonFields.map(field => <tr key={field.name}><th scope="row">{field.name}</th>{rows.map(row => <td key={row.key}>{field.value(row)}</td>)}</tr>)}
+          <tr><th scope="row">Parroquia</th>{rows.map(row => <td key={row.key}><Dot parish={row.parish} /> {row.parish}</td>)}</tr>
+          <tr><th scope="row">Zona del registro</th>{rows.map(row => <td key={row.key}>{row.zone}</td>)}</tr>
+          <tr>
+            <th scope="row">Precio total</th>
+            {rows.map(row => {
+              const win = multi && !samePrice && row.price === bestPrice
+              return <td key={row.key} className={win ? 'cell-best' : undefined}>
+                <strong>{usd(row.price)}</strong>
+                {win && <span className="best-tag">Menor precio</span>}
+              </td>
+            })}
+          </tr>
+          <tr>
+            <th scope="row">Superficie</th>
+            {rows.map(row => {
+              const win = multi && !sameArea && row.area === bestArea
+              return <td key={row.key} className={win ? 'cell-best' : undefined}>
+                <strong>{meters(row.area)}</strong>
+                {win && <span className="best-tag">Más amplio</span>}
+              </td>
+            })}
+          </tr>
+          <tr>
+            <th scope="row">Precio por m²</th>
+            {rows.map(row => {
+              const win = multi && !sameUnit && row.unitPrice === bestUnit
+              return <td key={row.key} className={win ? 'cell-best' : undefined}>
+                <strong>{unit(row.unitPrice)}</strong>
+                {win && <span className="best-tag">Mejor USD/m²</span>}
+              </td>
+            })}
+          </tr>
+          <tr><th scope="row">Servicios básicos</th>{rows.map(row => <td key={row.key}><StatusPill value={row.services} positive="Sí" /></td>)}</tr>
+          <tr><th scope="row">Alcantarillado</th>{rows.map(row => <td key={row.key}><StatusPill value={row.sewer} positive="Sí" /></td>)}</tr>
+          <tr><th scope="row">Topografía</th>{rows.map(row => <td key={row.key}><StatusPill value={row.topography} positive="Plano" /></td>)}</tr>
+          <tr>
+            <th scope="row">Resumen de características</th>
+            {rows.map(row => {
+              const count = confirmedOf(row)
+              return <td key={row.key}>
+                <span>{count}/3 confirmadas</span>
+                <span className="mini-meter" aria-hidden="true"><span style={{ width: (count / 3) * 100 + '%' }} /></span>
+              </td>
+            })}
+          </tr>
           <tr><th scope="row">Publicación</th>{rows.map(row => <td key={row.key}><ListingLink row={row} /></td>)}</tr>
         </tbody>
       </table>
