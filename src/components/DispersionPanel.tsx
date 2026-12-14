@@ -131,7 +131,7 @@ function CentralShapeCard({ item }: { item: VariableSummary }) {
       <div>
         <dt>Media aritmética (x̄)</dt>
         <dd>{fmtStat(central.mean)} {unit}</dd>
-        <small>Sensible a extremos altos</small>
+        <small>Sensible a valores extremos</small>
       </div>
       <div>
         <dt>Mediana (Q₂)</dt>
@@ -164,7 +164,9 @@ function CentralShapeCard({ item }: { item: VariableSummary }) {
     <p className="model-sample">
       {gapRatio !== null && gapRatio > 1.15
         ? `La media (${fmtStat(central.mean)} ${unit}) supera ampliamente a la mediana (${fmtStat(central.median)} ${unit}) por efecto de valores altos en la cola derecha, por lo que la mediana y la media geométrica (${fmtStat(central.geometricMean)} ${unit}) describen mejor el lote típico.`
-        : `La media (${fmtStat(central.mean)} ${unit}) y la mediana (${fmtStat(central.median)} ${unit}) se mantienen cercanas en esta selección.`}
+        : gapRatio !== null && gapRatio < 0.85
+          ? `La media (${fmtStat(central.mean)} ${unit}) queda por debajo de la mediana (${fmtStat(central.median)} ${unit}) por efecto de valores bajos en la cola izquierda, por lo que la mediana describe mejor el lote típico.`
+          : `La media (${fmtStat(central.mean)} ${unit}) y la mediana (${fmtStat(central.median)} ${unit}) se mantienen cercanas en esta selección.`}
     </p>
   </article>
 }
@@ -314,11 +316,20 @@ function ShapeHistogram({ item, color }: { item: VariableSummary; color: string 
     ? x0 + ((value - mainLeft) / mainSpan) * mainWidthPx : null
   const meanX = posInMain(central.mean)
   const medianX = posInMain(central.median)
+  const shapeNote = stats.pearsonSkewness === null
+    ? 'No hay variación suficiente para evaluar la simetría.'
+    : Math.abs(stats.pearsonSkewness) < 0.15
+      ? 'Las barras se reparten de forma equilibrada y la media se mantiene muy cercana a la mediana.'
+      : stats.pearsonSkewness > 0
+        ? 'La mayoría de los terrenos se concentra en las barras bajas mientras que la cola derecha arrastra la media hacia arriba.'
+        : 'La mayoría de los terrenos se concentra en las barras altas mientras que la cola izquierda tira de la media hacia abajo.'
 
   return <figure className="card chart-card model-figure">
     <figcaption>
       <h3>Forma de la distribución: {label} ({unit})</h3>
-      <p>Barras por intervalos hasta el P95 (clase final agrupa el 5 % superior) con marcas de mediana y media.</p>
+      <p>{hist.overflow && hist.overflow.count > 0
+        ? 'Barras por intervalos de Sturges hasta el P95 (clase final agrupa el 5 % superior) con marcas de mediana y media.'
+        : 'Barras por intervalos de Sturges sobre todo el rango con marcas de mediana y media.'}</p>
     </figcaption>
     <svg className="shape-hist" viewBox="0 0 560 226" role="img" aria-label={`Histograma de frecuencia de ${label}`}>
       <line x1={x0} x2={x1} y1={yBase} y2={yBase} stroke="#8498b1" strokeWidth="1.2" />
@@ -366,7 +377,7 @@ function ShapeHistogram({ item, color }: { item: VariableSummary; color: string 
       </g>
     </svg>
     <ChartConclusion>
-      <strong>{skewLabel(stats.pearsonSkewness)} · {kurtosisLabel(stats.kurtosis)}.</strong> La mayoría de los terrenos se concentra en las primeras barras mientras que la cola derecha arrastra la media.
+      <strong>{skewLabel(stats.pearsonSkewness)} · {kurtosisLabel(stats.kurtosis)}.</strong> {shapeNote}
     </ChartConclusion>
   </figure>
 }
@@ -504,9 +515,9 @@ export function DispersionPanel({
           <Details title="Fórmulas y criterio metodológico (NA ≠ 0)">
             <ul>
               <li><strong>Ausencia de datos (NA ≠ 0):</strong> los registros con «Sin dato» o valores ausentes se excluyen del cálculo y nunca se rellenan con 0, porque 0 sí es un dato y alteraría la media, la varianza y el CV.</li>
-              <li><strong>Tendencia central:</strong> Media aritmética x̄ = Σxᵢ/n; Mediana = valor central (50 %); Moda = valor o clase más frecuente (puede no existir en datos continuos sin agrupar o ser multimodal); Media geométrica = (∏xᵢ)^(1/n), útil en escalas asimétricas positivas.</li>
+              <li><strong>Tendencia central:</strong> Media aritmética x̄ = Σxᵢ/n; Mediana = valor central (50 %); Moda = valor o clase más frecuente (puede no existir en datos continuos sin agrupar o ser multimodal; la moda agrupada aplica Czuber sobre clases de Sturges hasta P₉₅ para evitar que los extremos aplasten el histograma); Media geométrica = (∏xᵢ)^(1/n), útil en escalas asimétricas positivas.</li>
               <li><strong>Dispersión:</strong> Rango = máx − mín; Varianza muestral s² = Σ(xᵢ − x̄)²/(n − 1); Desviación estándar s = √s²; CV = (s/x̄)×100 % (&lt; 15 % indica datos muy controlados y homogéneos).</li>
-              <li><strong>Forma:</strong> Asimetría de Pearson Aₛ = 3(x̄ − Mediana)/s; Asimetría muestral g₁; Curtosis (exceso sin ajuste muestral) g₂ = [Σ(xᵢ − x̄)⁴ / (n · s⁴)] − 3 (≈ 0 mesocúrtica; &gt; 0 leptocúrtica; &lt; 0 platicúrtica).</li>
+              <li><strong>Forma:</strong> Asimetría de Pearson Aₛ = 3(x̄ − Mediana)/s; Asimetría por momentos (sin ajuste muestral) g₁ = Σ(xᵢ − x̄)³ / (n · s³); Curtosis (exceso sin ajuste muestral) g₂ = [Σ(xᵢ − x̄)⁴ / (n · s⁴)] − 3 (≈ 0 mesocúrtica; &gt; 0 leptocúrtica; &lt; 0 platicúrtica).</li>
             </ul>
           </Details>
         </div>

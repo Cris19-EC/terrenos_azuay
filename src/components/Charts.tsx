@@ -125,7 +125,7 @@ function BoxChart({ groups, selected, toggleParish, filterContext }: {
         : `Las parroquias visibles tienen menos de ${rules.minimumGroup} registros cada una. Amplía los filtros para comparar sus cajas.`}</ChartConclusion>
     <Details title="Ver tabla de cuartiles, bigotes y dispersión">
       <DataTable rows={groupStats} keyOfRow={row => row.group.name} columns={cells} label={`Estadísticos de ${currentMetric.label}`} />
-      <p className="table-note">Valores en {currentMetric.unit}. Solo existen Q1, Q2 (mediana) y Q3; RIC = Q3 − Q1 y los bigotes delimitan los valores dentro de 1,5 × RIC.</p>
+      <p className="table-note">Valores en {currentMetric.unit}. Solo existen Q1, Q2 (mediana) y Q3; RIC = Q3 − Q1 y los bigotes delimitan los valores dentro de 1,5 × RIC por parroquia (sin separar por zona).</p>
     </Details>
   </ChartCard>
 }
@@ -276,7 +276,7 @@ export function Charts({ rows, groups, outliers, parishes, selected, toggleParis
         <ServicesChart rows={rows} />
       </div>
       <div className="card statistical-notes">
-        <Details title={visibleFlags.length + ' valores atípicos en los resultados · Ver criterio e ID'}>
+        <Details title={visibleFlags.length + ' valores atípicos en USD/m² por parroquia y zona (n ≥ 8) · Ver criterio e ID'}>
           <p>Se marca un precio por m² por debajo de Q1 − {rules.outlierMultiplier} × RIC o por encima de Q3 + {rules.outlierMultiplier} × RIC.
             Los límites se calculan en la base completa para cada combinación de parroquia y zona del registro con al menos {rules.minimumGroup} registros y RIC positivo.
             Son señales para revisar el anuncio. Se conservan para el análisis.</p>
