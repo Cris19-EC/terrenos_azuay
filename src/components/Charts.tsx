@@ -3,8 +3,9 @@ import { ChartNoAxesCombined, CircleHelp, Diamond, Layers3 } from 'lucide-react'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { copy, parishStyle, rules } from '../config'
 import { compact, integer, meters, number, percent, statistic, unit, usd } from '../analysis/format'
+import type { FilterContext } from '../analysis/filters'
 import { correlate, pearsonDescription } from '../analysis/regression'
-import { proportions, quantile, sorted, type OutlierReport, type ParishSummary } from '../analysis/statistics'
+import { boxSummary, proportions, quantile, sorted, type OutlierReport, type ParishSummary } from '../analysis/statistics'
 import type { Land } from '../types'
 import { ChartConclusion, DataTable, Details, Dot, Empty, SectionTitle } from './common'
 
@@ -15,46 +16,74 @@ function ChartCard({ title, help, children, className }: { title: string; help: 
   </figure>
 }
 
-function BoxChart({ groups, outliers, selected, toggleParish }: {
-  groups: ParishSummary[]; outliers: Set<string>; selected: string[]; toggleParish: (name: string) => void
+type BoxMetric = 'unitPrice' | 'price' | 'area'
+const boxMetrics: Record<BoxMetric, { label: string; axis: string; unit: string; format: (v: number | null | undefined) => string }> = {
+  unitPrice: { label: 'Precio por m² (USD/m²)', axis: 'Precio por m² (USD/m²)', unit: 'USD/m²', format: unit },
+  price: { label: 'Precio total (USD)', axis: 'Precio total (USD)', unit: 'USD', format: usd },
+  area: { label: 'Superficie (m²)', axis: 'Superficie (m²)', unit: 'm²', format: meters },
+}
+
+function BoxChart({ groups, selected, toggleParish, filterContext }: {
+  groups: ParishSummary[]; selected: string[]; toggleParish: (name: string) => void; filterContext: FilterContext
 }) {
   const [hover, setHover] = useState<string | null>(null)
+  const [metric, setMetric] = useState<BoxMetric>('unitPrice')
   const width = 610
   const left = 118
   const right = width - 26
   const base = 28 + groups.length * 32
-  const max = Math.max(1, ...groups.map(group => group.unit.max ?? 0))
+  const currentMetric = boxMetrics[metric]
+  const groupStats = groups.map(group => {
+    const box = boxSummary(group.lands.map(row => row[metric]))
+    const flags = box.fenceLow !== null && box.fenceHigh !== null
+      ? group.lands.filter(row => row[metric] < box.fenceLow! || row[metric] > box.fenceHigh!)
+      : []
+    return { group, box, flags }
+  })
+  const max = Math.max(1, ...groupStats.map(item => item.box.max ?? 0))
   const scale = scaleLinear([0, max], [left, right]).nice(6)
-  const active = groups.find(group => group.name === hover)
-  const comparable = groups.flatMap(group => group.count >= rules.minimumGroup && group.unit.median !== null
-    ? [{ ...group, median: group.unit.median }] : []).sort((a, b) => a.median - b.median)
+  const active = groupStats.find(item => item.group.name === hover)
+  const comparable = groupStats.filter(item => item.group.count >= rules.minimumGroup && item.box.median !== null)
+    .sort((a, b) => a.box.median! - b.box.median!)
   const lowest = comparable[0]
   const highest = comparable.at(-1)
+  const mostControlled = comparable.filter(item => item.box.iqr !== null)
+    .sort((a, b) => a.box.iqr! - b.box.iqr!)[0]
+  type BoxRow = typeof groupStats[number]
   const cells = [
-    { label: 'Parroquia', render: (row: ParishSummary) => row.name },
-    { label: 'n', render: (row: ParishSummary) => integer(row.count) },
-    { label: 'Mínimo', render: (row: ParishSummary) => number(row.unit.min) },
-    { label: 'Q1', render: (row: ParishSummary) => number(row.unit.q1) },
-    { label: 'Mediana', render: (row: ParishSummary) => number(row.unit.median) },
-    { label: 'Q3', render: (row: ParishSummary) => number(row.unit.q3) },
-    { label: 'RIC', render: (row: ParishSummary) => number(row.unit.iqr) },
-    { label: 'Máximo', render: (row: ParishSummary) => number(row.unit.max) },
-    { label: 'Media', render: (row: ParishSummary) => number(row.unit.mean) },
-    { label: 'Para revisar', render: (row: ParishSummary) => row.lands.filter(land => outliers.has(land.key)).length },
+    { label: 'Parroquia', render: (row: BoxRow) => row.group.name },
+    { label: 'n', render: (row: BoxRow) => integer(row.group.count) },
+    { label: 'Mín', render: (row: BoxRow) => number(row.box.min) },
+    { label: 'Bigote inf.', render: (row: BoxRow) => number(row.box.whiskerLow) },
+    { label: 'Q1', render: (row: BoxRow) => number(row.box.q1) },
+    { label: 'Mediana', render: (row: BoxRow) => number(row.box.median) },
+    { label: 'Q3', render: (row: BoxRow) => number(row.box.q3) },
+    { label: 'RIC', render: (row: BoxRow) => number(row.box.iqr) },
+    { label: 'Bigote sup.', render: (row: BoxRow) => number(row.box.whiskerHigh) },
+    { label: 'Máx', render: (row: BoxRow) => number(row.box.max) },
+    { label: 'Media', render: (row: BoxRow) => number(row.box.mean) },
+    { label: 'Atípicos', render: (row: BoxRow) => row.flags.length },
   ]
-  return <ChartCard title="¿Cómo varía el precio por m²?" help="Caja por parroquia · USD/m². Haz clic en una fila para seleccionar la parroquia.">
+  return <ChartCard title="¿Cómo varía la homogeneidad por parroquia?" help={`Diagrama de caja de ${currentMetric.label}. Haz clic en una fila para seleccionar la parroquia.`}>
+    <div className="scatter-toolbar">
+      <label className="box-metric-select">Variable
+        <select value={metric} onChange={event => setMetric(event.target.value as BoxMetric)}>
+          {Object.entries(boxMetrics).map(([key, info]) => <option key={key} value={key}>{info.label}</option>)}
+        </select>
+      </label>
+      <span>{filterContext.label}</span>
+    </div>
     <div className="chart-scroll">
-      <svg className="data-chart box-chart" viewBox={'0 0 ' + width + ' ' + (base + 44)} aria-label="Diagrama de cajas de precio por metro cuadrado">
+      <svg className="data-chart box-chart" viewBox={'0 0 ' + width + ' ' + (base + 44)} aria-label={`Diagrama de cajas de ${currentMetric.label} por parroquia`}>
         {scale.ticks(5).map(value => <g key={value}>
           <line className="chart-gridline" x1={scale(value)} x2={scale(value)} y1={14} y2={base} />
           <text x={scale(value)} y={base + 17} className="axis-label" textAnchor="middle">{compact(value)}</text>
         </g>)}
-        {groups.map((group, index) => {
+        {groupStats.map(({ group, box, flags }, index) => {
           const y = 27 + index * 32
-          const { min, max: upper, q1, q3, median } = group.unit
+          const { whiskerLow, whiskerHigh, q1, q3, median } = box
           const color = parishStyle(group.name).color
-          const flags = group.lands.filter(row => outliers.has(row.key))
-          const label = group.name + ', ' + group.count + ' registros, mediana ' + unit(median)
+          const label = group.name + ', ' + group.count + (group.count === 1 ? ' registro' : ' registros') + ', mediana ' + currentMetric.format(median)
           return <g key={group.name} data-testid={'box-' + group.name}
             className="chart-interactive" tabIndex={0} role="button" aria-label={label} aria-pressed={selected.includes(group.name)}
             onPointerEnter={() => setHover(group.name)} onPointerLeave={() => setHover(null)}
@@ -66,34 +95,37 @@ function BoxChart({ groups, outliers, selected, toggleParish }: {
             <rect className="chart-hit" x={0} y={y - 15} width={width} height={30} rx={5} />
             <circle cx={9} cy={y} r={4} fill={color} />
             <text x={20} y={y + 4} className="chart-parish">{group.name.length > 17 ? group.name.slice(0, 16) + '…' : group.name}</text>
-            {min !== null && upper !== null && q1 !== null && q3 !== null && median !== null ? <>
-              <line x1={scale(min)} x2={scale(upper)} y1={y} y2={y} stroke={color} strokeWidth={1.5} />
-              {[min, upper].map((value, i) => <line key={i} x1={scale(value)} x2={scale(value)} y1={y - 5} y2={y + 5} stroke={color} />)}
+            {whiskerLow !== null && whiskerHigh !== null && q1 !== null && q3 !== null && median !== null ? <>
+              <line x1={scale(whiskerLow)} x2={scale(whiskerHigh)} y1={y} y2={y} stroke={color} strokeWidth={1.5} />
+              {[whiskerLow, whiskerHigh].map((value, i) => <line key={i} x1={scale(value)} x2={scale(value)} y1={y - 5} y2={y + 5} stroke={color} />)}
               <rect x={scale(q1)} y={y - 8} width={Math.max(2, scale(q3) - scale(q1))} height={16} rx={2}
                 fill={color} fillOpacity={0.24} stroke={color} strokeWidth={1.4} />
               <line x1={scale(median)} x2={scale(median)} y1={y - 8} y2={y + 8} stroke={color} strokeWidth={2.5} />
-              {flags.map((row, i) => <rect key={row.key} x={scale(row.unitPrice) - 2.7} y={y - 2.7 + (i % 3 - 1) * 3}
+              {flags.map((row, i) => <rect key={row.key} x={scale(row[metric]) - 2.7} y={y - 2.7 + (i % 3 - 1) * 3}
                 width={5.4} height={5.4} fill={color} stroke="white" strokeWidth={0.8}
-                transform={'rotate(45 ' + scale(row.unitPrice) + ' ' + (y + (i % 3 - 1) * 3) + ')'} />)}
+                transform={'rotate(45 ' + scale(row[metric]) + ' ' + (y + (i % 3 - 1) * 3) + ')'} />)}
             </> : <text x={left + 4} y={y + 4} className="axis-label">Sin resultados</text>}
           </g>
         })}
-        <text x={(left + right) / 2} y={base + 35} className="axis-title" textAnchor="middle">Precio por m² (USD/m²)</text>
+        <text x={(left + right) / 2} y={base + 35} className="axis-title" textAnchor="middle">{currentMetric.axis}</text>
       </svg>
     </div>
     <div className="chart-readout">{active ? <>
-      <strong>{active.name}</strong> · n = {active.count} · Q1 {number(active.unit.q1)} · Mediana {number(active.unit.median)} · Q3 {number(active.unit.q3)} USD/m²
-    </> : <><Diamond size={13} aria-hidden="true" /> Rombo: valor atípico marcado para revisión.</>}</div>
-    <p className="chart-help"><CircleHelp size={15} aria-hidden="true" /> La caja contiene el 50 % central. La raya interior es la mediana y los extremos de la línea son el mínimo y el máximo.</p>
+      <strong>{active.group.name}</strong> · n = {active.group.count} · Q1 {number(active.box.q1)} · Mediana {number(active.box.median)} · Q3 {number(active.box.q3)} · RIC {number(active.box.iqr)} {currentMetric.unit}
+    </> : <><Diamond size={13} aria-hidden="true" /> Rombo: valor atípico fuera de los límites (Q1 − 1,5·RIC / Q3 + 1,5·RIC).</>}</div>
+    <p className="chart-help"><CircleHelp size={15} aria-hidden="true" /> La caja reúne el 50 % central (RIC = Q3 − Q1); una caja más estrecha indica mayor homogeneidad. Los bigotes marcan el mínimo y máximo no atípicos y los rombos quedan fuera de esos límites.</p>
     <ChartConclusion>{lowest && highest && comparable.length > 1
-      ? lowest.median === highest.median
-        ? `Las ${comparable.length} parroquias con al menos ${rules.minimumGroup} registros comparten una mediana de ${unit(lowest.median)}.`
-        : `Entre las parroquias con al menos ${rules.minimumGroup} registros, las medianas van de ${unit(lowest.median)} en ${lowest.name} (${lowest.count}) a ${unit(highest.median)} en ${highest.name} (${highest.count}).`
-      : lowest ? `${lowest.name} tiene una mediana de ${unit(lowest.median)} con ${lowest.count} registros. Para comparar parroquias se requieren al menos ${rules.minimumGroup} registros en cada una.`
-        : `Las parroquias visibles tienen menos de ${rules.minimumGroup} registros cada una. Amplía los filtros para comparar sus medianas.`}</ChartConclusion>
-    <Details title="Ver tabla de cuartiles y dispersión">
-      <DataTable rows={groups} keyOfRow={row => row.name} columns={cells} label="Estadísticos de precio por m²" />
-      <p className="table-note">Valores en USD/m². RIC = Q3 − Q1. Los cuartiles se interpolan entre registros ordenados.</p>
+      ? <>
+        {lowest.box.median === highest.box.median
+          ? `Las ${comparable.length} parroquias con al menos ${rules.minimumGroup} registros comparten una mediana de ${currentMetric.format(lowest.box.median)}.`
+          : `Con «${filterContext.label}», las medianas van de ${currentMetric.format(lowest.box.median)} en ${lowest.group.name} (${lowest.group.count}) a ${currentMetric.format(highest.box.median)} en ${highest.group.name} (${highest.group.count}).`}
+        {mostControlled && ` La distribución más controlada (menor RIC) es ${mostControlled.group.name} (${currentMetric.format(mostControlled.box.iqr)}).`}
+      </>
+      : lowest ? `${lowest.group.name} tiene una mediana de ${currentMetric.format(lowest.box.median)} con ${lowest.group.count} registros. Para comparar parroquias se requieren al menos ${rules.minimumGroup} registros en cada una.`
+        : `Las parroquias visibles tienen menos de ${rules.minimumGroup} registros cada una. Amplía los filtros para comparar sus cajas.`}</ChartConclusion>
+    <Details title="Ver tabla de cuartiles, bigotes y dispersión">
+      <DataTable rows={groupStats} keyOfRow={row => row.group.name} columns={cells} label={`Estadísticos de ${currentMetric.label}`} />
+      <p className="table-note">Valores en {currentMetric.unit}. Solo existen Q1, Q2 (mediana) y Q3; RIC = Q3 − Q1 y los bigotes delimitan los valores dentro de 1,5 × RIC.</p>
     </Details>
   </ChartCard>
 }
@@ -222,9 +254,9 @@ function ServicesChart({ rows }: { rows: Land[] }) {
   </ChartCard>
 }
 
-export function Charts({ rows, groups, outliers, parishes, selected, toggleParish }: {
+export function Charts({ rows, groups, outliers, parishes, selected, toggleParish, filterContext }: {
   rows: Land[]; groups: ParishSummary[]; outliers: OutlierReport; parishes: string[]
-  selected: string[]; toggleParish: (name: string) => void
+  selected: string[]; toggleParish: (name: string) => void; filterContext: FilterContext
 }) {
   const visibleFlags = rows.filter(row => outliers.flagged.has(row.key))
   const gap = groups.flatMap(group => {
@@ -238,7 +270,7 @@ export function Charts({ rows, groups, outliers, parishes, selected, toggleParis
       description="Usa las gráficas para ver el rango de precios, comparar superficies y detectar casos que conviene revisar." />
     {!rows.length ? <div className="card"><Empty /></div> : <>
       <div className="charts-grid">
-        <BoxChart groups={groups} outliers={outliers.flagged} selected={selected} toggleParish={toggleParish} />
+        <BoxChart groups={groups} selected={selected} toggleParish={toggleParish} filterContext={filterContext} />
         <Scatter rows={rows} parishes={parishes} selected={selected} toggleParish={toggleParish} />
         <Distribution rows={rows} />
         <ServicesChart rows={rows} />

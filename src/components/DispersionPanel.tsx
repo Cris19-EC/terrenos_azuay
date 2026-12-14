@@ -1,5 +1,7 @@
+import { useMemo, useState } from 'react'
+import type { FilterContext } from '../analysis/filters'
 import { compact, integer, percent, statistic } from '../analysis/format'
-import { dispersion, type DispersionStats } from '../analysis/statistics'
+import { dispersion, quantile, sorted, type DispersionStats } from '../analysis/statistics'
 import { numericFields, type NumericField } from '../analysis/regressionFields'
 import type { Land } from '../types'
 import { ChartConclusion, DataTable, Details } from './common'
@@ -20,6 +22,18 @@ function cvLevel(cv: number | null) {
   return 'Muy alta'
 }
 
+export function skewLabel(as: number | null) {
+  if (as === null) return 'Sin dato'
+  if (Math.abs(as) < 0.15) return 'Aproximadamente simétrica'
+  return as > 0 ? 'Asimetría positiva (cola derecha)' : 'Asimetría negativa (cola izquierda)'
+}
+
+export function kurtosisLabel(k: number | null) {
+  if (k === null) return 'Sin dato'
+  if (Math.abs(k) < 0.3) return 'Mesocúrtica (normal)'
+  return k > 0 ? 'Leptocúrtica (concentrada)' : 'Platicúrtica (aplanada)'
+}
+
 function validValues(rows: Land[], field: NumericField) {
   return rows.map(row => row[field]).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0)
 }
@@ -32,12 +46,21 @@ type VariableSummary = {
   unit: string
   values: number[]
   stats: DispersionStats
+  baseStats: DispersionStats | null
 }
 
-function DispersionCard({ item }: { item: VariableSummary }) {
-  const { stats, unit } = item
+function DispersionCard({ item, filterContext }: { item: VariableSummary; filterContext: FilterContext }) {
+  const { stats, baseStats, unit } = item
   const level = cvLevel(stats.cv)
   const highCv = stats.cv !== null && stats.cv >= 0.60
+  const cvShift = filterContext.isFiltered && stats.cv !== null && baseStats?.cv != null
+    ? stats.cv < baseStats.cv - 0.02
+      ? `Con este filtro los datos son más homogéneos y controlados que en toda la base (${percent(baseStats.cv)}).`
+      : stats.cv > baseStats.cv + 0.02
+        ? `Con este filtro la dispersión relativa sube frente a toda la base (${percent(baseStats.cv)}).`
+        : `La homogeneidad relativa se mantiene similar a toda la base (${percent(baseStats.cv)}).`
+    : ''
+
   return <article className="card dispersion-card">
     <div className="dispersion-card-head">
       <div>
@@ -60,19 +83,32 @@ function DispersionCard({ item }: { item: VariableSummary }) {
       <div>
         <dt>Desviación estándar (s)</dt>
         <dd>{fmtStat(stats.stdDev)} {unit}</dd>
-        <small>Media {fmtStat(stats.mean)} {unit}</small>
+        <small>Media {fmtStat(stats.mean)} vs. Mediana {fmtStat(stats.median)}</small>
       </div>
       <div>
-        <dt>Coeficiente de variación</dt>
+        <dt>Coeficiente de variación (CV)</dt>
         <dd>{percent(stats.cv)}</dd>
         <span className="dispersion-cv-tag" data-high={highCv}>Dispersión {level.toLowerCase()}</span>
       </div>
     </dl>
+    <div className="shape-strip" aria-label={`Medidas de forma de ${item.label}`}>
+      <div>
+        <span className="shape-label">Asimetría de Pearson</span>
+        <strong>{fmtStat(stats.pearsonSkewness)}</strong>
+        <span className="shape-tag">{skewLabel(stats.pearsonSkewness)}</span>
+      </div>
+      <div>
+        <span className="shape-label">Curtosis (exceso)</span>
+        <strong>{fmtStat(stats.kurtosis)}</strong>
+        <span className="shape-tag">{kurtosisLabel(stats.kurtosis)}</span>
+      </div>
+    </div>
     <p className="model-sample">
       {stats.cv === null ? 'Se requieren al menos dos registros válidos para medir la dispersión.'
         : stats.cv >= 0.60
-          ? `La desviación estándar equivale al ${percent(stats.cv)} de la media, lo que evidencia terrenos muy heterogéneos en ${item.label.toLowerCase()}.`
+          ? `La desviación estándar equivale al ${percent(stats.cv)} de la media; por la cola derecha, la mediana (${fmtStat(stats.median)} ${unit}) representa mejor al lote típico que la media (${fmtStat(stats.mean)} ${unit}).`
           : `La desviación estándar representa el ${percent(stats.cv)} de la media (variabilidad ${level.toLowerCase()}).`}
+      {cvShift && ' ' + cvShift}
     </p>
   </article>
 }
@@ -88,7 +124,7 @@ function RangeSpreadChart({ x, y }: { x: VariableSummary; y: VariableSummary }) 
   return <figure className="card chart-card model-figure">
     <figcaption>
       <h3>Rango y desviación estándar respecto a la media</h3>
-      <p>Cada pista normaliza los valores entre su mínimo y máximo para visualizar la concentración alrededor de la media (± 1 s).</p>
+      <p>Cada pista normaliza los valores entre su mínimo y máximo para visualizar la concentración alrededor de la media (± 1 s) frente a la mediana.</p>
     </figcaption>
     <svg className="dispersion-chart" viewBox="0 0 560 222" role="img" aria-label="Rango, banda de desviación estándar, media y mediana de ambas variables">
       {tracks.map(({ item, y: cy, color }) => {
@@ -134,12 +170,12 @@ function RangeSpreadChart({ x, y }: { x: VariableSummary; y: VariableSummary }) 
       </g>
     </svg>
     <ChartConclusion>
-      Tanto el rango como ±1 desviación estándar muestran cuánto se alejan los lotes extremos respecto a la media y por qué la mediana difiere cuando hay valores altos.
+      Cuando la asimetría es positiva, los valores altos jalan la media por encima de la mediana y amplían la banda ± 1 DE.
     </ChartConclusion>
   </figure>
 }
 
-function CvComparisonChart({ x, y }: { x: VariableSummary; y: VariableSummary }) {
+function CvComparisonChart({ x, y, filterContext }: { x: VariableSummary; y: VariableSummary; filterContext: FilterContext }) {
   const x0 = 152
   const x1 = 482
   const span = x1 - x0
@@ -152,8 +188,8 @@ function CvComparisonChart({ x, y }: { x: VariableSummary; y: VariableSummary })
 
   return <figure className="card chart-card model-figure">
     <figcaption>
-      <h3>Dispersión relativa: Coeficiente de variación (CV)</h3>
-      <p>Al dividir la desviación estándar entre la media, permite comparar la variabilidad entre variables con distintas unidades.</p>
+      <h3>Homogeneidad y control: Coeficiente de variación (CV)</h3>
+      <p>Medida adimensional para comparar dispersión entre distintas unidades. Valores más cercanos a 0 % indican datos más homogéneos y controlados.</p>
     </figcaption>
     <svg className="dispersion-chart" viewBox="0 0 560 222" role="img" aria-label="Comparación del coeficiente de variación entre variable explicativa y respuesta">
       {refs.map(ref => {
@@ -183,20 +219,36 @@ function CvComparisonChart({ x, y }: { x: VariableSummary; y: VariableSummary })
         </g>
       })}
       <text x={x0} y={196} fontSize="11" fill="#4b5e74">
-        Referencia: &lt; 15 % baja · 15–30 % moderada · 30–60 % alta · &gt; 60 % muy alta
+        Referencia: &lt; 15 % muy controlada · 15–30 % moderada · 30–60 % alta · &gt; 60 % muy heterogénea
       </text>
     </svg>
     <ChartConclusion>
-      {higher
-        ? `«${higher.label}» presenta mayor dispersión relativa (${percent(higher.stats.cv)}), lo que explica parte de la dispersión alrededor de la recta de regresión.`
-        : 'Ambas variables muestran exactamente el mismo coeficiente de variación en los registros filtrados.'}
+      En <strong>{filterContext.label}</strong>, {higher
+        ? `«${higher.label}» presenta mayor dispersión relativa (${percent(higher.stats.cv)}), mientras que la otra variable es más controlada (${percent((higher === x ? y : x).stats.cv)}).`
+        : 'ambas variables muestran exactamente el mismo coeficiente de variación.'}
     </ChartConclusion>
   </figure>
 }
 
-export function DispersionPanel({ rows, xField, yField }: { rows: Land[]; xField: NumericField; yField: NumericField }) {
-  const xValues = validValues(rows, xField)
-  const yValues = validValues(rows, yField)
+export function DispersionPanel({
+  rows,
+  allRows,
+  xField,
+  yField,
+  filterContext,
+}: {
+  rows: Land[]
+  allRows: Land[]
+  xField: NumericField
+  yField: NumericField
+  filterContext: FilterContext
+}) {
+  const [percentile, setPercentile] = useState(75)
+  const xValues = useMemo(() => validValues(rows, xField), [rows, xField])
+  const yValues = useMemo(() => validValues(rows, yField), [rows, yField])
+  const baseXStats = useMemo(() => filterContext.isFiltered ? dispersion(validValues(allRows, xField)) : null, [filterContext.isFiltered, allRows, xField])
+  const baseYStats = useMemo(() => filterContext.isFiltered ? dispersion(validValues(allRows, yField)) : null, [filterContext.isFiltered, allRows, yField])
+
   const xSummary: VariableSummary = {
     role: 'X · Variable explicativa',
     shortRole: 'X',
@@ -205,6 +257,7 @@ export function DispersionPanel({ rows, xField, yField }: { rows: Land[]; xField
     unit: numericFields[xField].unit,
     values: xValues,
     stats: dispersion(xValues),
+    baseStats: baseXStats,
   }
   const ySummary: VariableSummary = {
     role: 'Y · Variable respuesta',
@@ -214,33 +267,73 @@ export function DispersionPanel({ rows, xField, yField }: { rows: Land[]; xField
     unit: numericFields[yField].unit,
     values: yValues,
     stats: dispersion(yValues),
+    baseStats: baseYStats,
   }
 
-  return <section className="dispersion-section" aria-label="Medidas de dispersión de las variables">
-    {rows.length < 2 ? <p className="model-warning card">Se necesitan al menos 2 registros filtrados para calcular rango, varianza, desviación estándar y CV.</p> : <>
+  const orderedX = useMemo(() => sorted(xValues), [xValues])
+  const orderedY = useMemo(() => sorted(yValues), [yValues])
+  const pkX = quantile(orderedX, percentile / 100)
+  const pkY = quantile(orderedY, percentile / 100)
+
+  return <section className="dispersion-section" aria-label="Medidas de dispersión y forma de las variables">
+    {rows.length < 2 ? <p className="model-warning card">Se necesitan al menos 2 registros filtrados para calcular rango, varianza, desviación estándar, CV y medidas de forma.</p> : <>
       <div className="dispersion-grid">
-        <DispersionCard item={xSummary} />
-        <DispersionCard item={ySummary} />
+        <DispersionCard item={xSummary} filterContext={filterContext} />
+        <DispersionCard item={ySummary} filterContext={filterContext} />
       </div>
       <div className="charts-grid">
         <RangeSpreadChart x={xSummary} y={ySummary} />
-        <CvComparisonChart x={xSummary} y={ySummary} />
+        <CvComparisonChart x={xSummary} y={ySummary} filterContext={filterContext} />
       </div>
-      <Details className="card model-method" title="Fórmulas y tabla resumen de dispersión">
+      <Details className="card model-method" title="Explorar percentiles (P₁ a P₉₉) y cuartiles (Q₁, Q₂, Q₃)">
+        <div className="percentile-box">
+          <div className="percentile-controls">
+            <label className="loss-slider">
+              <span>Percentil seleccionado: <strong>P{percentile}</strong> ({percentile} % de los datos)</span>
+              <input type="range" min={1} max={99} value={percentile} aria-label="Seleccionar percentil P_k"
+                onChange={event => setPercentile(Number(event.target.value))} />
+            </label>
+            <div className="percentile-presets" role="group" aria-label="Cuartiles y percentiles clave">
+              {[
+                { k: 25, label: 'Q₁ · P₂₅' },
+                { k: 50, label: 'Q₂ · Mediana (P₅₀)' },
+                { k: 75, label: 'Q₃ · P₇₅' },
+                { k: 90, label: 'P₉₀' },
+              ].map(preset => <button key={preset.k} type="button" className="button ghost small"
+                aria-pressed={percentile === preset.k} onClick={() => setPercentile(preset.k)}>{preset.label}</button>)}
+            </div>
+          </div>
+          <div className="percentile-readout">
+            <div><span>{xSummary.label} (P{percentile})</span><strong>{fmtStat(pkX)} {xSummary.unit}</strong></div>
+            <div><span>{ySummary.label} (P{percentile})</span><strong>{fmtStat(pkY)} {ySummary.unit}</strong></div>
+          </div>
+          <p className="model-sample">
+            Con el alcance <strong>{filterContext.label}</strong>, el <strong>{percentile} %</strong> de los registros tiene a lo sumo <strong>{fmtStat(pkX)} {xSummary.unit}</strong> y <strong>{fmtStat(pkY)} {ySummary.unit}</strong>. Recuerda que solo existen tres cuartiles (Q₁ = P₂₅, Q₂ = P₅₀, Q₃ = P₇₅; no existe Q₄) y el rango intercuartílico (RIC = Q₃ − Q₁) reúne al 50 % central.
+          </p>
+        </div>
+      </Details>
+      <Details className="card model-method" title="Fórmulas, regla NA ≠ 0 y tabla resumen de dispersión y forma">
         <ul>
-          <li><strong>Rango:</strong> máx − mín. Mide la amplitud total entre el valor más bajo y el más alto observados.</li>
-          <li><strong>Varianza muestral (s²):</strong> Σ(xᵢ − x̄)² / (n − 1). Promedia las desviaciones cuadráticas respecto a la media.</li>
-          <li><strong>Desviación estándar (s):</strong> √s². Expresa la dispersión típica en la misma unidad de la variable.</li>
-          <li><strong>Coeficiente de variación (CV):</strong> (s / x̄) × 100 %. Permite comparar la variabilidad relativa entre metraje y precio.</li>
+          <li><strong>Ausencia de datos (NA ≠ 0):</strong> los registros con «Sin dato» o valores ausentes se excluyen del cálculo y nunca se rellenan con 0, porque 0 sí es un dato y alteraría la media, la varianza y el CV.</li>
+          <li><strong>Rango:</strong> máx − mín. <strong>Varianza muestral (s²):</strong> Σ(xᵢ − x̄)² / (n − 1). <strong>Desviación estándar (s):</strong> √s².</li>
+          <li><strong>Coeficiente de variación (CV):</strong> (s / x̄) × 100 %. Adimensional; valores menores a 15 % indican datos muy homogéneos y controlados.</li>
+          <li><strong>Asimetría de Pearson:</strong> Aₛ = 3(x̄ − Mediana) / s. Valores positivos indican cola hacia la derecha (lotes muy grandes o muy costosos que elevan la media). También se reporta la asimetría muestral g₁.</li>
+          <li><strong>Curtosis (exceso g₂):</strong> mide el apuntamiento respecto a la distribución normal (g₂ ≈ 0 mesocúrtica; g₂ &gt; 0 leptocúrtica; g₂ &lt; 0 platicúrtica).</li>
         </ul>
-        <DataTable rows={[xSummary, ySummary]} keyOfRow={item => item.role} label="Resumen numérico de dispersión" columns={[
+        <DataTable rows={[xSummary, ySummary]} keyOfRow={item => item.role} label="Resumen numérico de dispersión, cuartiles y forma" columns={[
           { label: 'Variable', render: item => `${item.shortRole} · ${item.label} (${item.unit})` },
           { label: 'n', render: item => integer(item.stats.n), align: 'right' },
           { label: 'Media', render: item => fmtStat(item.stats.mean), align: 'right' },
+          { label: 'Mediana (Q₂)', render: item => fmtStat(item.stats.median), align: 'right' },
+          { label: 'Q₁', render: item => fmtStat(item.stats.q1), align: 'right' },
+          { label: 'Q₃', render: item => fmtStat(item.stats.q3), align: 'right' },
+          { label: 'RIC', render: item => fmtStat(item.stats.iqr), align: 'right' },
           { label: 'Rango', render: item => fmtStat(item.stats.range), align: 'right' },
-          { label: 'Varianza (s²)', render: item => fmtStat(item.stats.variance), align: 'right' },
-          { label: 'Desv. estándar (s)', render: item => fmtStat(item.stats.stdDev), align: 'right' },
+          { label: 'Desv. est. (s)', render: item => fmtStat(item.stats.stdDev), align: 'right' },
           { label: 'CV', render: item => percent(item.stats.cv), align: 'right' },
+          { label: 'Asim. Pearson', render: item => fmtStat(item.stats.pearsonSkewness), align: 'right' },
+          { label: 'Asim. (g₁)', render: item => fmtStat(item.stats.skewness), align: 'right' },
+          { label: 'Curtosis (g₂)', render: item => fmtStat(item.stats.kurtosis), align: 'right' },
         ]} />
       </Details>
     </>}

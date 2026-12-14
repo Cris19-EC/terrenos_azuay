@@ -1,11 +1,15 @@
 import { scaleLinear } from 'd3-scale'
 import { useMemo, useState, type ReactNode } from 'react'
+import type { FilterContext } from '../analysis/filters'
 import { compact, integer, number, percent, statistic } from '../analysis/format'
-import { lossAt, pearsonDescription, termValue, type Fit, type PredictionValidation, type Term } from '../analysis/regression'
-import { isNumeric, modelFields, modelRules, numericFields, numericLabel } from '../analysis/regressionFields'
+import { fitRegression, lossAt, pearsonDescription, termValue, type Fit, type Pearson, type PredictionValidation, type Term } from '../analysis/regression'
+import { isNumeric, modelFields, modelRules, numericFields, numericLabel, type NumericField } from '../analysis/regressionFields'
+import { dispersion } from '../analysis/statistics'
 import { parishStyle } from '../config'
 import type { Land } from '../types'
+import { AssociationVisual } from './AssociationVisual'
 import { ChartConclusion, DataTable, Details, ParishPicker } from './common'
+import { skewLabel } from './DispersionPanel'
 import { LossSurfacePlot } from './LossSurfacePlot'
 
 const tickLabel = (value: number) => Math.abs(value) >= 1000 && Math.abs(value) < 1e9
@@ -219,18 +223,75 @@ function ResidualPlot({ fit, term, trial }: { fit: Fit; term: Term; trial: Trial
   </Figure>
 }
 
-function PredictionCheck({ fit, validation }: { fit: Fit; validation: PredictionValidation }) {
+function PredictionCheck({
+  fit,
+  validation,
+  rows,
+  allRows,
+  pearson,
+  basePearson,
+  baseFit,
+  simplePair,
+  pearsonX,
+  pearsonY,
+  filterContext,
+}: {
+  fit: Fit
+  validation: PredictionValidation
+  rows: Land[]
+  allRows: Land[]
+  pearson: Pearson
+  basePearson: Pearson | null
+  baseFit: ReturnType<typeof fitRegression> | null
+  simplePair: boolean
+  pearsonX: NumericField
+  pearsonY: NumericField
+  filterContext: FilterContext
+}) {
   const unit = numericFields[fit.target].unit
   const target = numericFields[fit.target].label.toLocaleLowerCase('es-EC')
   const term = fit.terms[0]
   const simple = fit.terms.length === 1 && isNumeric(term.field)
-  const r = Math.sign(term.coefficient) * Math.sqrt(fit.rSquared)
+  const xField = simple ? term.field as NumericField : pearsonX
+  const r = simple ? Math.sign(term.coefficient) * Math.sqrt(fit.rSquared) : (pearson.ok ? pearson.r : null)
+  const xValues = rows.map(row => row[xField]).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0)
+  const yValues = rows.map(row => row[fit.target]).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0)
+  const xDisp = dispersion(xValues)
+  const yDisp = dispersion(yValues)
+  const baseYDisp = filterContext.isFiltered
+    ? dispersion(allRows.map(row => row[fit.target]).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0))
+    : null
+  const rmse = Math.sqrt(2 * fit.loss)
+
+  const cvShift = filterContext.isFiltered && yDisp.cv !== null && baseYDisp?.cv != null
+    ? yDisp.cv < baseYDisp.cv - 0.02
+      ? ` Este filtro hace que «${target}» sea más homogéneo (CV ${percent(yDisp.cv)} frente a ${percent(baseYDisp.cv)} global).`
+      : yDisp.cv > baseYDisp.cv + 0.02
+        ? ` Este filtro aumenta la dispersión relativa de «${target}» (CV ${percent(yDisp.cv)} frente a ${percent(baseYDisp.cv)} global).`
+        : ''
+    : ''
+
+  const r2Shift = filterContext.isFiltered && baseFit?.ok
+    ? (() => {
+      const pp = (fit.rSquared - baseFit.rSquared) * 100
+      if (Math.abs(pp) < 0.2) return ` El ajuste es casi igual al global (${percent(baseFit.rSquared)}).`
+      return ` Frente a toda la base (${percent(baseFit.rSquared)}), este filtro ${pp > 0 ? 'mejora' : 'reduce'} R² en ${statistic(Math.abs(pp))} puntos porcentuales.`
+    })()
+    : ''
+
   const conclusion = validation.ok
     ? validation.improvement === 0 ? 'La recta y la media de entrenamiento obtienen el mismo EMC en validación.'
-      : `En validación, la recta ${validation.improvement > 0 ? 'redujo' : 'aumentó'} el EMC en ${percent(Math.abs(validation.improvement))} frente a usar la media del entrenamiento.`
-    : null
+      : `En validación cruzada (${validation.folds} grupos), la recta ${validation.improvement > 0 ? 'redujo' : 'aumentó'} el EMC en ${percent(Math.abs(validation.improvement))} frente a predecir solo la media.`
+    : validation.message
+
+  const criterionNote = fit.rSquared < 0.30
+    ? ' Como R² es bajo (< 30 %), una recta global por sí sola tiene capacidad predictiva limitada: conviene desagregar por parroquia/zona o probar modelos no lineales.'
+    : fit.rSquared < 0.70
+      ? ' Un R² moderado (30–70 %) indica una tendencia útil como referencia, pero todavía influida por otros atributos del lote.'
+      : ' Un R² alto (≥ 70 %) indica que la recta resume muy bien el comportamiento dentro de este subconjunto.'
+
   return <section className="card model-card prediction-card" id="validacion" aria-labelledby="prediction-title">
-    <h3 id="prediction-title">Capacidad predictiva y conclusión</h3>
+    <h3 id="prediction-title">Capacidad predictiva y conclusión integral</h3>
     {validation.ok ? <>
       <p className="model-card-help">Validación cruzada del modelo ajustado en {validation.folds} grupos. Cada registro se predice con una recta ajustada en los demás grupos.</p>
       <dl className="prediction-metrics">
@@ -239,10 +300,40 @@ function PredictionCheck({ fit, validation }: { fit: Fit; validation: Prediction
         <div><dt>RMSE de predecir la media</dt><dd>{number(Math.sqrt(validation.baselineEmc))} {unit}</dd></div>
       </dl>
     </> : <p className="model-sample">{validation.message}</p>}
-    <p className="chart-conclusion" data-testid="study-conclusion"><strong>Conclusión para {integer(fit.n)} registros</strong>
-      {simple && `${pearsonDescription(r)} entre «${term.label.toLocaleLowerCase('es-EC')}» y «${target}» (r = ${statistic(r)}). `}
-      {simple ? 'La recta' : 'El modelo'} explica el {percent(fit.rSquared)} de la variación observada de «{target}». {conclusion}
-    </p>
+
+    <AssociationVisual
+      compact
+      pearson={pearson}
+      fit={fit}
+      basePearson={basePearson}
+      baseFit={baseFit}
+      pearsonXLabel={numericFields[pearsonX].label}
+      pearsonYLabel={numericFields[pearsonY].label}
+      targetLabel={numericFields[fit.target].label}
+      simplePair={simplePair}
+      filterContext={filterContext}
+    />
+
+    <div className="chart-conclusion conclusion-box" data-testid="study-conclusion">
+      <strong>Conclusión para {integer(fit.n)} registros · {filterContext.label}</strong>
+      <ul className="conclusion-list">
+        <li>
+          <strong>Filtro y muestra (NA ≠ 0):</strong> Se analizan <strong>{integer(fit.n)}</strong> registros completos
+          {fit.excluded > 0 ? ` (${integer(fit.excluded)} excluidos por «Sin dato» sin rellenarlos con 0)` : ''}.
+        </li>
+        <li>
+          <strong>Dispersión y forma:</strong> {numericFields[xField].label} tiene CV = {percent(xDisp.cv)} ({skewLabel(xDisp.pearsonSkewness).toLowerCase()}) y «{target}» tiene CV = {percent(yDisp.cv)} ({skewLabel(yDisp.pearsonSkewness).toLowerCase()}).{cvShift}
+        </li>
+        <li>
+          <strong>Asociación y recta ({simple ? 'simple' : 'múltiple'}):</strong> {r !== null ? `${pearsonDescription(r)} (r = ${statistic(r)}). ` : ''}
+          {simple ? `Ecuación ${linearEquation(fit.intercept, term.coefficient)}; ` : ''}
+          R² = <strong>{percent(fit.rSquared)}</strong> (RMSE = {number(rmse)} {unit}).{r2Shift}
+        </li>
+        <li>
+          <strong>Capacidad predictiva y criterio:</strong> {conclusion}{criterionNote}
+        </li>
+      </ul>
+    </div>
   </section>
 }
 
@@ -323,7 +414,13 @@ function LossSurface({ fit, term, symbol, position, setPosition }: {
   </Figure>
 }
 
-function ModelVisuals({ fit, term, symbol, validation, page }: { page: string; fit: Fit; term: Term; symbol: string; validation: PredictionValidation }) {
+function ModelVisuals({
+  fit, term, symbol, validation, page, rows, allRows, pearson, basePearson, baseFit, simplePair, pearsonX, pearsonY, filterContext,
+}: {
+  page: string; fit: Fit; term: Term; symbol: string; validation: PredictionValidation
+  rows: Land[]; allRows: Land[]; pearson: Pearson; basePearson: Pearson | null; baseFit: ReturnType<typeof fitRegression> | null
+  simplePair: boolean; pearsonX: NumericField; pearsonY: NumericField; filterContext: FilterContext
+}) {
   const [position, setPosition] = useState<Position>(optimalPosition)
   const interval = sweep(fit, term)
   const interceptDelta = steps[position[0]] * interval.intercept
@@ -346,13 +443,18 @@ function ModelVisuals({ fit, term, symbol, validation, page }: { page: string; f
     </div>
     <div className="plot-pair" hidden={page !== 'validacion'}>
     <FitScatter fit={fit} />
-    <PredictionCheck fit={fit} validation={validation} />
+    <PredictionCheck fit={fit} validation={validation} rows={rows} allRows={allRows} pearson={pearson} basePearson={basePearson}
+      baseFit={baseFit} simplePair={simplePair} pearsonX={pearsonX} pearsonY={pearsonY} filterContext={filterContext} />
     </div>
   </div>
 }
 
-export function RegressionCharts({ page, fit, validation, parishes, selected, toggleParish }: {
+export function RegressionCharts({
+  page, fit, validation, parishes, selected, toggleParish, rows, allRows, pearson, basePearson, baseFit, simplePair, pearsonX, pearsonY, filterContext,
+}: {
   page: string; fit: Fit; validation: PredictionValidation; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void
+  rows: Land[]; allRows: Land[]; pearson: Pearson; basePearson: Pearson | null; baseFit: ReturnType<typeof fitRegression> | null
+  simplePair: boolean; pearsonX: NumericField; pearsonY: NumericField; filterContext: FilterContext
 }) {
   const [termIndex, setTermIndex] = useState(0)
   const index = Math.min(termIndex, fit.terms.length - 1)
@@ -366,7 +468,9 @@ export function RegressionCharts({ page, fit, validation, parishes, selected, to
       <div><p className="field-help">Selecciona parroquias para filtrar el dashboard.</p>
         <ParishPicker parishes={parishes} selected={selected} onToggle={toggleParish} name="Filtrar por parroquia desde el ajuste" /></div>
     </div>
-    <ModelVisuals page={page} key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation} />
+    <ModelVisuals page={page} key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation}
+      rows={rows} allRows={allRows} pearson={pearson} basePearson={basePearson} baseFit={baseFit} simplePair={simplePair}
+      pearsonX={pearsonX} pearsonY={pearsonY} filterContext={filterContext} />
     <div className="next-action">
       <span className="next-hint">{page === 'simulador-regresion' ? 'Siguiente paso: analiza cómo varía el error con θ₀ y θ₁'
         : page === 'funcion-costo' ? 'Siguiente paso: revisa la capacidad predictiva y conclusiones'

@@ -95,24 +95,84 @@ export interface DispersionStats {
   range: number | null
   mean: number | null
   median: number | null
+  q1: number | null
+  q3: number | null
+  iqr: number | null
   variance: number | null
   stdDev: number | null
   cv: number | null
+  pearsonSkewness: number | null
+  skewness: number | null
+  kurtosis: number | null
 }
 
 export function dispersion(values: number[]): DispersionStats {
   const ordered = sorted(values)
   const n = ordered.length
-  if (!n) return { n: 0, min: null, max: null, range: null, mean: null, median: null, variance: null, stdDev: null, cv: null }
+  const empty: DispersionStats = {
+    n, min: null, max: null, range: null, mean: null, median: null,
+    q1: null, q3: null, iqr: null, variance: null, stdDev: null, cv: null,
+    pearsonSkewness: null, skewness: null, kurtosis: null,
+  }
+  if (!n) return empty
   const min = ordered[0]
   const max = ordered[n - 1]
   const range = max - min
   const mean = ordered.reduce((sum, v) => sum + v / n, 0)
+  const q1 = quantile(ordered, 0.25)
   const median = quantile(ordered, 0.5)
-  if (n < 2) return { n, min, max, range, mean, median, variance: null, stdDev: null, cv: null }
+  const q3 = quantile(ordered, 0.75)
+  const iqr = q1 === null || q3 === null ? null : q3 - q1
+  if (n < 2) return { ...empty, min, max, range, mean, median, q1, q3, iqr }
   const sqSum = ordered.reduce((sum, v) => sum + (v - mean) ** 2, 0)
   const variance = sqSum / (n - 1)
   const stdDev = Math.sqrt(variance)
   const cv = mean > 0 ? stdDev / mean : null
-  return { n, min, max, range, mean, median, variance, stdDev, cv }
+  const pearsonSkewness = stdDev > 0 && median !== null ? (3 * (mean - median)) / stdDev : null
+  let skewness: number | null = null
+  let kurtosis: number | null = null
+  if (stdDev > 0 && n >= 3) {
+    const m3 = ordered.reduce((sum, v) => sum + ((v - mean) / stdDev) ** 3, 0)
+    skewness = (n / ((n - 1) * (n - 2))) * m3
+    if (n >= 4) {
+      const m4 = ordered.reduce((sum, v) => sum + ((v - mean) / stdDev) ** 4, 0)
+      const factor = (n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))
+      const correction = (3 * (n - 1) ** 2) / ((n - 2) * (n - 3))
+      kurtosis = factor * m4 - correction
+    }
+  }
+  return { n, min, max, range, mean, median, q1, q3, iqr, variance, stdDev, cv, pearsonSkewness, skewness, kurtosis }
+}
+
+export interface BoxStats {
+  n: number
+  min: number | null
+  max: number | null
+  q1: number | null
+  median: number | null
+  q3: number | null
+  iqr: number | null
+  mean: number | null
+  whiskerLow: number | null
+  whiskerHigh: number | null
+  fenceLow: number | null
+  fenceHigh: number | null
+}
+
+export function boxSummary(values: number[]): BoxStats {
+  const ordered = sorted(values)
+  const base = describe(ordered)
+  if (ordered.length < 4 || base.q1 === null || base.q3 === null || base.iqr === null || base.iqr <= 0) {
+    return { ...base, whiskerLow: base.min, whiskerHigh: base.max, fenceLow: base.min, fenceHigh: base.max }
+  }
+  const fenceLow = base.q1 - rules.outlierMultiplier * base.iqr
+  const fenceHigh = base.q3 + rules.outlierMultiplier * base.iqr
+  const inside = ordered.filter(v => v >= fenceLow && v <= fenceHigh)
+  return {
+    ...base,
+    whiskerLow: inside[0] ?? base.min,
+    whiskerHigh: inside.at(-1) ?? base.max,
+    fenceLow,
+    fenceHigh,
+  }
 }

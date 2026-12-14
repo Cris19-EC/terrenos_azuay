@@ -1,7 +1,7 @@
 import { ArrowRight, ChartNoAxesColumn, Database, GitCompareArrows, House, Layers, Map as MapIcon, MapPin, Mountain, Ruler, Upload, Wallet } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import { copy, emptyFilters, emptyPreferences, profiles, ranges, rules, type Criterion, type Weights } from './config'
-import { applyFilters, toggle, validCandidates } from './analysis/filters'
+import { applyFilters, describeActiveFilters, toggle, validCandidates } from './analysis/filters'
 import { integer, meters, nameOrder, unit, usd } from './analysis/format'
 import { describe, findOutliers, summarizeParishes } from './analysis/statistics'
 import { rankLands } from './analysis/recommend'
@@ -24,7 +24,7 @@ const sections = {
   explore: { title: 'Explorar terrenos', icon: MapIcon, pages: { explorar: 'Listado', mapa: 'Mapa', recomendaciones: 'Mis prioridades' } },
   compare: { title: 'Comparar', icon: GitCompareArrows, pages: { comparacion: 'Terrenos', parroquias: 'Parroquias' } },
   analysis: { title: 'Análisis estadístico', icon: ChartNoAxesColumn, pages: {
-    estadisticas: 'Variables y modelo', dispersion: 'Dispersión', 'simulador-regresion': 'Recta y residuos',
+    estadisticas: 'Variables y modelo', dispersion: 'Dispersión y forma', 'simulador-regresion': 'Recta y residuos',
     'funcion-costo': 'Costo y superficie 3D', validacion: 'Validación y conclusión', 'entender-precios': 'Precios y servicios',
   } },
 } as const
@@ -176,8 +176,8 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
   const [panelsOpen, setPanelsOpen] = useState<Record<string, boolean>>({})
   const open = panelsOpen[current] ?? (current === 'explorar' && !window.matchMedia?.('(max-width: 760px)').matches)
   const shared = { filters, setFilters: updateFilters, reset, onlyFavorites, clearFavorites: () => setOnlyFavorites(false) }
-  const filtered = onlyFavorites || filters.parishes.length || filters.zones.length || filters.services || filters.sewer || filters.topography ||
-    ranges.some(({ key }) => filters[key].some(Boolean))
+  const filterContext = useMemo(() => describeActiveFilters(filters, onlyFavorites), [filters, onlyFavorites])
+  const filtered = filterContext.isFiltered
 
   return <>
     {view === 'summary' ? <Hero records={records} geo={geo} /> : <>
@@ -264,12 +264,13 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
 
     <div id="estadisticas" hidden={view !== 'analysis'}>
       <div hidden={pages.analysis === 'entender-precios'} className="analysis-grid">
-        <StatisticalAnalysis rows={records} rejected={dataset.audit.rejected.length} parishes={parishes} duplicateGroups={duplicateGroups}
+        <StatisticalAnalysis rows={records} allRows={dataset.records} filterContext={filterContext} rejected={dataset.audit.rejected.length}
+          parishes={parishes} duplicateGroups={duplicateGroups}
           selected={filters.parishes} toggleParish={toggleParish} active={visitedAnalysis || view === 'analysis'} page={pages.analysis}
           selection={analysisSelection} update={updateAnalysis} />
       </div>
       <div hidden={pages.analysis !== 'entender-precios'}>
-        <Charts rows={records} groups={summaries} outliers={outliers} parishes={parishes} selected={filters.parishes} toggleParish={toggleParish} />
+        <Charts rows={records} groups={summaries} outliers={outliers} parishes={parishes} selected={filters.parishes} toggleParish={toggleParish} filterContext={filterContext} />
         <div className="next-action">
           <span className="next-hint">Continúa explorando el análisis</span>
           <div className="next-buttons">

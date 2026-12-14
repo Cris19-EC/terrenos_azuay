@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
+import type { FilterContext } from '../analysis/filters'
 import { integer, number, percent, statistic } from '../analysis/format'
 import { correlate, fitRegression, pearsonDescription, validateSimpleRegression, type Fit } from '../analysis/regression'
 import { categoryKeys, initialAnalysis, isNumeric, modelFields, modelRules, numericFields, numericKeys, numericLabel, type AnalysisSelection, type ModelField, type NumericField } from '../analysis/regressionFields'
 import type { Land } from '../types'
+import { AssociationVisual } from './AssociationVisual'
 import { DataTable, Details, SectionTitle } from './common'
 import { DispersionPanel } from './DispersionPanel'
 import { coefficientUnit, describeCoefficient, linearEquation, RegressionCharts } from './RegressionCharts'
@@ -85,16 +87,18 @@ function relatedByConstruction(fields: ModelField[]) {
   return fields.some(isUnitPrice) && (fields.includes('price') || fields.includes('area') || fields.filter(isUnitPrice).length > 1)
 }
 
-export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggleParish, active, page, selection, update, duplicateGroups }: {
-  rows: Land[]; rejected: number; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void; active: boolean; page: string; duplicateGroups: number[][]
+export function StatisticalAnalysis({ rows, allRows, filterContext, rejected, parishes, selected, toggleParish, active, page, selection, update, duplicateGroups }: {
+  rows: Land[]; allRows: Land[]; filterContext: FilterContext; rejected: number; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void; active: boolean; page: string; duplicateGroups: number[][]
   selection: AnalysisSelection; update: (selection: Partial<AnalysisSelection>) => void
 }) {
   const { pearsonX, pearsonY, target, predictors } = selection
   const pearson = useMemo(() => active ? correlate(rows, pearsonX, pearsonY) : null, [active, rows, pearsonX, pearsonY])
   const fit = useMemo(() => active ? fitRegression(rows, target, predictors) : null, [active, rows, target, predictors])
+  const basePearson = useMemo(() => active && filterContext.isFiltered ? correlate(allRows, pearsonX, pearsonY) : null, [active, filterContext.isFiltered, allRows, pearsonX, pearsonY])
+  const baseFit = useMemo(() => active && filterContext.isFiltered ? fitRegression(allRows, target, predictors) : null, [active, filterContext.isFiltered, allRows, target, predictors])
   const validation = useMemo(() => fit?.ok ? validateSimpleRegression(fit, duplicateGroups) : null, [fit, duplicateGroups])
-  const simplePair = fit?.ok && predictors.length === 1 &&
-    ((predictors[0] === pearsonX && target === pearsonY) || (predictors[0] === pearsonY && target === pearsonX))
+  const simplePair = Boolean(fit?.ok && predictors.length === 1 &&
+    ((predictors[0] === pearsonX && target === pearsonY) || (predictors[0] === pearsonY && target === pearsonX)))
   const usesLinkedFields = relatedByConstruction([target, ...predictors])
   const studySelected = pearsonX === 'area' && pearsonY === 'price' && target === 'price' && predictors.length === 1 && predictors[0] === 'area'
   if (!active || !fit || !pearson) return null
@@ -123,6 +127,17 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
       <div><dt>X · Explicativa cuantitativa</dt><dd>Metraje del terreno (m²)</dd></div>
       <div><dt>Y · Respuesta cuantitativa</dt><dd>Precio total anunciado (USD)</dd></div>
     </dl>}
+    <AssociationVisual
+      pearson={pearson}
+      fit={fit}
+      basePearson={basePearson}
+      baseFit={baseFit}
+      pearsonXLabel={numericFields[pearsonX].label}
+      pearsonYLabel={numericFields[pearsonY].label}
+      targetLabel={numericFields[target].label}
+      simplePair={simplePair}
+      filterContext={filterContext}
+    />
     <p className="model-note model-primer">Pearson resume la dirección y la fuerza de la relación. La regresión estima cuánto cambia el valor elegido. Ninguna prueba que una variable cause la otra.</p>
     <div className="model-panels">
       <article className="card model-card" aria-labelledby="pearson-title">
@@ -208,10 +223,13 @@ export function StatisticalAnalysis({ rows, rejected, parishes, selected, toggle
     </div>
     </div>
     <div hidden={page !== 'dispersion'}>
-      <DispersionPanel rows={rows} xField={pearsonX} yField={pearsonY} />
+      <DispersionPanel rows={rows} allRows={allRows} xField={pearsonX} yField={pearsonY} filterContext={filterContext} />
     </div>
     {!firstStep && page !== 'dispersion' && !fit.ok && <p className="model-warning card">{fit.message} <a href="#estadisticas">Revisar variables y modelo</a></p>}
-    {fit.ok && validation ? <div hidden={firstStep || page === 'dispersion'}><RegressionCharts page={page} fit={fit} validation={validation} parishes={parishes} selected={selected} toggleParish={toggleParish} /></div>
+    {fit.ok && validation ? <div hidden={firstStep || page === 'dispersion'}><RegressionCharts page={page} fit={fit} validation={validation}
+      rows={rows} allRows={allRows} pearson={pearson} basePearson={basePearson} baseFit={baseFit} simplePair={simplePair}
+      pearsonX={pearsonX} pearsonY={pearsonY} filterContext={filterContext}
+      parishes={parishes} selected={selected} toggleParish={toggleParish} /></div>
       : !firstStep && page !== 'dispersion' && <p className="model-graphs-empty">Cuando la selección permita ajustar un modelo, aquí aparecerán la recta, las curvas de error y la superficie.</p>}
   </section>
 }
