@@ -131,14 +131,12 @@ export function dispersion(values: number[]): DispersionStats {
   const pearsonSkewness = stdDev > 0 && median !== null ? (3 * (mean - median)) / stdDev : null
   let skewness: number | null = null
   let kurtosis: number | null = null
-  if (stdDev > 0 && n >= 3) {
-    const m3 = ordered.reduce((sum, v) => sum + ((v - mean) / stdDev) ** 3, 0)
-    skewness = (n / ((n - 1) * (n - 2))) * m3
-    if (n >= 4) {
-      const m4 = ordered.reduce((sum, v) => sum + ((v - mean) / stdDev) ** 4, 0)
-      const factor = (n * (n + 1)) / ((n - 1) * (n - 2) * (n - 3))
-      const correction = (3 * (n - 1) ** 2) / ((n - 2) * (n - 3))
-      kurtosis = factor * m4 - correction
+  if (stdDev > 0) {
+    const m4 = ordered.reduce((sum, v) => sum + ((v - mean) / stdDev) ** 4, 0) / n
+    kurtosis = m4 - 3
+    if (n >= 3) {
+      const m3 = ordered.reduce((sum, v) => sum + ((v - mean) / stdDev) ** 3, 0)
+      skewness = (n / ((n - 1) * (n - 2))) * m3
     }
   }
   return { n, min, max, range, mean, median, q1, q3, iqr, variance, stdDev, cv, pearsonSkewness, skewness, kurtosis }

@@ -506,7 +506,7 @@ export function DispersionPanel({
               <li><strong>Ausencia de datos (NA ≠ 0):</strong> los registros con «Sin dato» o valores ausentes se excluyen del cálculo y nunca se rellenan con 0, porque 0 sí es un dato y alteraría la media, la varianza y el CV.</li>
               <li><strong>Tendencia central:</strong> Media aritmética x̄ = Σxᵢ/n; Mediana = valor central (50 %); Moda = valor o clase más frecuente (puede no existir en datos continuos sin agrupar o ser multimodal); Media geométrica = (∏xᵢ)^(1/n), útil en escalas asimétricas positivas.</li>
               <li><strong>Dispersión:</strong> Rango = máx − mín; Varianza muestral s² = Σ(xᵢ − x̄)²/(n − 1); Desviación estándar s = √s²; CV = (s/x̄)×100 % (&lt; 15 % indica datos muy controlados y homogéneos).</li>
-              <li><strong>Forma:</strong> Asimetría de Pearson Aₛ = 3(x̄ − Mediana)/s; Asimetría muestral g₁; Exceso de curtosis g₂ (≈ 0 mesocúrtica; &gt; 0 leptocúrtica; &lt; 0 platicúrtica).</li>
+              <li><strong>Forma:</strong> Asimetría de Pearson Aₛ = 3(x̄ − Mediana)/s; Asimetría muestral g₁; Curtosis (exceso sin ajuste muestral) g₂ = [Σ(xᵢ − x̄)⁴ / (n · s⁴)] − 3 (≈ 0 mesocúrtica; &gt; 0 leptocúrtica; &lt; 0 platicúrtica).</li>
             </ul>
           </Details>
         </div>
