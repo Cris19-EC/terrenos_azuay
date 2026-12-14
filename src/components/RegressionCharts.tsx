@@ -1,13 +1,12 @@
 import { scaleLinear } from 'd3-scale'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import type { FilterContext } from '../analysis/filters'
 import { compact, integer, number, percent, statistic } from '../analysis/format'
 import { fitRegression, lossAt, pearsonDescription, termValue, type Fit, type Pearson, type PredictionValidation, type Term } from '../analysis/regression'
 import { isNumeric, modelFields, modelRules, numericFields, numericLabel, type NumericField } from '../analysis/regressionFields'
-import { dispersion } from '../analysis/statistics'
+import { dispersion, quantile, sorted } from '../analysis/statistics'
 import { parishStyle } from '../config'
 import type { Land } from '../types'
-import { AssociationVisual } from './AssociationVisual'
 import { ChartConclusion, DataTable, Details, ParishPicker } from './common'
 import { skewLabel } from './DispersionPanel'
 import { LossSurfacePlot } from './LossSurfacePlot'
@@ -63,10 +62,16 @@ function Figure({ title, help, children, wide, id }: { title: string; help: stri
 function Plot({ label, x, y, xLabel, yLabel, children, formatX = tickLabel }: {
   label: string; x: Scale; y: Scale; xLabel: string; yLabel: string; children: ReactNode; formatX?: (value: number) => string
 }) {
+  const clipId = useId()
   const { left, right, top, bottom } = bounds
   const ticks = x.ticks(5)
   return <div className="chart-scroll model-scroll" tabIndex={0} role="region" aria-label={label}>
     <svg className="data-chart model-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
+      <defs>
+        <clipPath id={clipId}>
+          <rect x={left} y={top} width={right - left} height={bottom - top} />
+        </clipPath>
+      </defs>
       {ticks.map(tick => <g key={tick}>
         <line className="chart-gridline" x1={x(tick)} x2={x(tick)} y1={top} y2={bottom} />
         <text className="axis-label" x={x(tick)} y={bottom + 20} textAnchor="middle">{formatX(tick)}</text>
@@ -78,24 +83,26 @@ function Plot({ label, x, y, xLabel, yLabel, children, formatX = tickLabel }: {
       <path className="model-axis" d={`M ${left} ${top} V ${bottom} H ${right}`} />
       <text className="axis-title" x={(left + right) / 2} y={height - 10} textAnchor="middle">{xLabel}</text>
       <text className="axis-title" transform={`translate(15 ${(bottom + top) / 2}) rotate(-90)`} textAnchor="middle">{yLabel}</text>
-      {children}
+      <g clipPath={`url(#${clipId})`}>{children}</g>
     </svg>
   </div>
 }
 
 type ChartPoint = { row: Land; x: number; y: number }
 
-function scatterScale(values: number[], range: [number, number]) {
+function scatterScale(values: number[], range: [number, number], nonNegative = false) {
   const min = Math.min(...values)
   const max = Math.max(...values)
   const padding = (max - min || Math.max(Math.abs(max), 1)) * 0.06
-  return scaleLinear([min - padding, max + padding], range).nice(5)
+  const low = nonNegative && min >= 0 ? Math.max(0, min - padding) : min - padding
+  return scaleLinear([low, max + padding], range).nice(5)
 }
 
 function FitScatter({ fit, term, trial }: { fit: Fit; term?: Term; trial?: Trial }) {
   const [activeKey, setActiveKey] = useState<string | null>(null)
+  const [central, setCentral] = useState(false)
   const target = numericFields[fit.target]
-  const categorical = term && !isNumeric(term.field)
+  const categorical = Boolean(term && !isNumeric(term.field))
   const partial = fit.terms.length > 1 || fit.references.length > 0
   const points: ChartPoint[] = fit.points.map(({ row, observed, fitted }) => {
     if (!term) return { row, x: fitted, y: observed }
@@ -103,18 +110,29 @@ function FitScatter({ fit, term, trial }: { fit: Fit; term?: Term; trial?: Trial
     const expected = fit.mean + term.coefficient * (value - term.mean)
     return { row, x: value, y: partial ? observed - fitted + expected : observed }
   })
-  const xValues = points.map(point => point.x)
-  const yValues = points.map(point => point.y)
-  const extremes = [Math.min(...xValues), Math.max(...xValues)]
-  const joint = [...xValues, ...yValues, fit.mean]
+  const canZoom = !categorical && points.length >= 20
+  const xLimit = canZoom && central ? (quantile(sorted(points.map(p => p.x)), 0.9) ?? Infinity) : Infinity
+  const yLimit = canZoom && central ? (quantile(sorted(points.map(p => p.y)), 0.9) ?? Infinity) : Infinity
+  const visible = central && canZoom ? points.filter(p => p.x <= xLimit && p.y <= yLimit) : points
+  const shown = visible.length >= 2 ? visible : points
+
+  const xValues = shown.map(point => point.x)
+  const yValues = shown.map(point => point.y)
+  const allX = points.map(point => point.x)
+  const nonNegative = !partial && (!term || isNumeric(term.field))
+  const extremes = [Math.min(...allX), Math.max(...allX)]
+  const joint = [...xValues, ...yValues]
   const lineX = term ? extremes : [Math.min(...joint), Math.max(...joint)]
   const lineValues = term ? lineX.map(value => fit.mean + term.coefficient * (value - term.mean)) : lineX
   const trialLine = trial && [0, 1].map(i => lineValues[i] + trial.interceptDelta + trial.slopeDelta * lineX[i])
-  const x = term ? scatterScale(xValues, [bounds.left, bounds.right])
-    : scatterScale(joint, [bounds.left, bounds.right])
+  const x = term ? scatterScale(xValues, [bounds.left, bounds.right], nonNegative)
+    : scatterScale(joint, [bounds.left, bounds.right], nonNegative)
   if (categorical) x.domain([-0.15, 1.15])
-  const y = term ? scatterScale([...yValues, ...lineValues, ...(trialLine ?? []), fit.mean], [bounds.bottom, bounds.top])
-    : scatterScale(joint, [bounds.bottom, bounds.top])
+  const yPool = central
+    ? yValues
+    : [...yValues, ...lineValues, ...(trialLine ?? []), fit.mean]
+  const y = term ? scatterScale(yPool, [bounds.bottom, bounds.top], nonNegative)
+    : scatterScale(joint, [bounds.bottom, bounds.top], nonNegative)
   const xLabel = term ? isNumeric(term.field) ? numericLabel(term.field) : modelFields[term.field].label
     : `Valor estimado (${target.unit})`
   const yLabel = `${term && partial ? 'Valor observado ajustado' : 'Valor observado'} (${target.unit})`
@@ -123,14 +141,20 @@ function FitScatter({ fit, term, trial }: { fit: Fit; term?: Term; trial?: Trial
     : 'Cada punto es un registro. La recta estima la variable objetivo a partir de la explicativa.'
     : 'La diagonal indica coincidencia exacta. La línea horizontal muestra la media de los valores observados.'
   const active = points.find(point => point.row.key === activeKey)
-  const xValue = (value: number) => categorical ? value === 1 ? term.level! : 'Otras categorías' : statistic(value)
+  const xValue = (value: number) => categorical ? value === 1 ? term!.level! : 'Otras categorías' : statistic(value)
   return <Figure title={title} help={help}>
+    {canZoom && <div className="scatter-toolbar">
+      <button className="button ghost small" type="button" aria-pressed={central} onClick={() => setCentral(v => !v)}>
+        {central ? 'Ver todos los puntos' : 'Acercar a valores frecuentes'}
+      </button>
+      <span>{shown.length} de {points.length} visibles</span>
+    </div>}
     <Plot label={title} x={x} y={y} xLabel={xLabel} yLabel={yLabel}
       formatX={categorical ? value => value === 0 || value === 1 ? xValue(value) : '' : tickLabel}>
       <line className="model-mean" x1={bounds.left} x2={bounds.right} y1={y(fit.mean)} y2={y(fit.mean)} />
       <line className={term ? 'model-fit' : 'model-diagonal'} x1={x(lineX[0])} x2={x(lineX[1])} y1={y(lineValues[0])} y2={y(lineValues[1])} />
       {trialLine && <line className="model-trial-line" data-testid="trial-line" x1={x(lineX[0])} x2={x(lineX[1])} y1={y(trialLine[0])} y2={y(trialLine[1])} />}
-      {points.map(point => <circle className="scatter-point" key={point.row.key} cx={x(point.x)} cy={y(point.y)}
+      {shown.map(point => <circle className="scatter-point" key={point.row.key} cx={x(point.x)} cy={y(point.y)}
         r={activeKey === point.row.key ? 6 : 3.4} fill={parishStyle(point.row.parish).color}
         onPointerEnter={() => setActiveKey(point.row.key)} onClick={() => setActiveKey(point.row.key)}>
         <title>{`ID ${point.row.id} · ${point.row.parish} · ${xValue(point.x)} / ${statistic(point.y)} ${target.unit}`}</title>
@@ -140,10 +164,10 @@ function FitScatter({ fit, term, trial }: { fit: Fit; term?: Term; trial?: Trial
       {trialLine && <span><i className="legend-trial" />Recta de prueba</span>}
       <span><i className="legend-mean" />Media de la variable objetivo</span></div>
     <div className="chart-readout">{active ? <><strong>ID {active.row.id} · {active.row.parish}</strong> · X {xValue(active.x)} · Y {statistic(active.y)} {target.unit}</>
-      : <>Cada punto representa un registro. Se usaron {integer(fit.n)}.</>}</div>
+      : <>Cada punto representa un registro ({integer(shown.length)} visibles de {integer(fit.n)}).{central ? ' Acercamiento al P90.' : ''}</>}</div>
     <ChartConclusion>{term ? describeCoefficient(fit, term) : fit.rSquared < 1e-8
-      ? `En estos ${integer(fit.n)} registros, el ajuste da un error prácticamente igual al de usar solo la media (${statistic(fit.mean)} ${target.unit}).`
-      : `En estos ${integer(fit.n)} registros, ajustar el modelo redujo en ${percent(fit.rSquared)} el error cuadrático frente a usar solo la media (${statistic(fit.mean)} ${target.unit}).`}</ChartConclusion>
+      ? `En ajuste sobre la muestra (${integer(fit.n)} registros), el modelo da un error prácticamente igual al de usar solo la media (${statistic(fit.mean)} ${target.unit}).`
+      : `En ajuste sobre la muestra (${integer(fit.n)} registros), la recta redujo el error cuadrático en ${percent(fit.rSquared)} (R²) frente a usar solo la media (${statistic(fit.mean)} ${target.unit}).`}</ChartConclusion>
     <Details title="Ver tabla de puntos">
       <DataTable rows={points} keyOfRow={point => point.row.key} label={title} paginate columns={[
         { label: 'ID', render: point => point.row.id }, { label: 'Parroquia', render: point => point.row.parish },
@@ -229,11 +253,8 @@ function PredictionCheck({
   rows,
   allRows,
   pearson,
-  basePearson,
   baseFit,
-  simplePair,
   pearsonX,
-  pearsonY,
   filterContext,
 }: {
   fit: Fit
@@ -241,11 +262,8 @@ function PredictionCheck({
   rows: Land[]
   allRows: Land[]
   pearson: Pearson
-  basePearson: Pearson | null
   baseFit: ReturnType<typeof fitRegression> | null
-  simplePair: boolean
   pearsonX: NumericField
-  pearsonY: NumericField
   filterContext: FilterContext
 }) {
   const unit = numericFields[fit.target].unit
@@ -280,8 +298,8 @@ function PredictionCheck({
     : ''
 
   const conclusion = validation.ok
-    ? validation.improvement === 0 ? 'La recta y la media de entrenamiento obtienen el mismo EMC en validación.'
-      : `En validación cruzada (${validation.folds} grupos), la recta ${validation.improvement > 0 ? 'redujo' : 'aumentó'} el EMC en ${percent(Math.abs(validation.improvement))} frente a predecir solo la media.`
+    ? validation.improvement === 0 ? 'En validación cruzada, la recta y predecir la media obtienen el mismo EMC fuera de muestra.'
+      : `En validación cruzada (${validation.folds} grupos, evaluando registros no usados al ajustar), la recta ${validation.improvement > 0 ? 'redujo' : 'aumentó'} el EMC en ${percent(Math.abs(validation.improvement))} frente a predecir solo la media.`
     : validation.message
 
   const criterionNote = fit.rSquared < 0.30
@@ -293,44 +311,31 @@ function PredictionCheck({
   return <section className="card model-card prediction-card" id="validacion" aria-labelledby="prediction-title">
     <h3 id="prediction-title">Capacidad predictiva y conclusión integral</h3>
     {validation.ok ? <>
-      <p className="model-card-help">Validación cruzada del modelo ajustado en {validation.folds} grupos. Cada registro se predice con una recta ajustada en los demás grupos.</p>
+      <p className="model-card-help">Validación cruzada en {validation.folds} grupos: cada terreno se predice con una recta ajustada en los demás grupos.</p>
       <dl className="prediction-metrics">
-        <div><dt>EMC en validación</dt><dd data-testid="validation-emc">{statistic(validation.emc)} ({unit})²</dd></div>
+        <div><dt>EMC en validación (5 grupos)</dt><dd data-testid="validation-emc">{statistic(validation.emc)} ({unit})²</dd></div>
         <div><dt>RMSE en validación</dt><dd>{number(Math.sqrt(validation.emc))} {unit}</dd></div>
         <div><dt>RMSE de predecir la media</dt><dd>{number(Math.sqrt(validation.baselineEmc))} {unit}</dd></div>
       </dl>
     </> : <p className="model-sample">{validation.message}</p>}
 
-    <AssociationVisual
-      compact
-      pearson={pearson}
-      fit={fit}
-      basePearson={basePearson}
-      baseFit={baseFit}
-      pearsonXLabel={numericFields[pearsonX].label}
-      pearsonYLabel={numericFields[pearsonY].label}
-      targetLabel={numericFields[fit.target].label}
-      simplePair={simplePair}
-      filterContext={filterContext}
-    />
-
     <div className="chart-conclusion conclusion-box" data-testid="study-conclusion">
       <strong>Conclusión para {integer(fit.n)} registros · {filterContext.label}</strong>
       <ul className="conclusion-list">
         <li>
-          <strong>Filtro y muestra (NA ≠ 0):</strong> Se analizan <strong>{integer(fit.n)}</strong> registros completos
+          <strong>Filtro y muestra (NA ≠ 0):</strong> Se analizan <strong>{integer(fit.n)}</strong> registros con datos válidos en las variables elegidas
           {fit.excluded > 0 ? ` (${integer(fit.excluded)} excluidos por «Sin dato» sin rellenarlos con 0)` : ''}.
         </li>
         <li>
           <strong>Dispersión y forma:</strong> {numericFields[xField].label} tiene CV = {percent(xDisp.cv)} ({skewLabel(xDisp.pearsonSkewness).toLowerCase()}) y «{target}» tiene CV = {percent(yDisp.cv)} ({skewLabel(yDisp.pearsonSkewness).toLowerCase()}).{cvShift}
         </li>
         <li>
-          <strong>Asociación y recta ({simple ? 'simple' : 'múltiple'}):</strong> {r !== null ? `${pearsonDescription(r)} (r = ${statistic(r)}). ` : ''}
+          <strong>Ajuste en muestra ({simple ? 'recta simple' : 'modelo múltiple'}):</strong> {r !== null ? `${pearsonDescription(r)} (r = ${statistic(r)}). ` : ''}
           {simple ? `Ecuación ${linearEquation(fit.intercept, term.coefficient)}; ` : ''}
-          R² = <strong>{percent(fit.rSquared)}</strong> (RMSE = {number(rmse)} {unit}).{r2Shift}
+          R² = <strong>{percent(fit.rSquared)}</strong> (RMSE en muestra = {number(rmse)} {unit}).{r2Shift}
         </li>
         <li>
-          <strong>Capacidad predictiva y criterio:</strong> {conclusion}{criterionNote}
+          <strong>Capacidad predictiva fuera de muestra:</strong> {conclusion}{criterionNote}
         </li>
       </ul>
     </div>
@@ -415,11 +420,11 @@ function LossSurface({ fit, term, symbol, position, setPosition }: {
 }
 
 function ModelVisuals({
-  fit, term, symbol, validation, page, rows, allRows, pearson, basePearson, baseFit, simplePair, pearsonX, pearsonY, filterContext,
+  fit, term, symbol, validation, page, rows, allRows, pearson, baseFit, pearsonX, filterContext,
 }: {
   page: string; fit: Fit; term: Term; symbol: string; validation: PredictionValidation
-  rows: Land[]; allRows: Land[]; pearson: Pearson; basePearson: Pearson | null; baseFit: ReturnType<typeof fitRegression> | null
-  simplePair: boolean; pearsonX: NumericField; pearsonY: NumericField; filterContext: FilterContext
+  rows: Land[]; allRows: Land[]; pearson: Pearson; baseFit: ReturnType<typeof fitRegression> | null
+  pearsonX: NumericField; filterContext: FilterContext
 }) {
   const [position, setPosition] = useState<Position>(optimalPosition)
   const interval = sweep(fit, term)
@@ -443,18 +448,18 @@ function ModelVisuals({
     </div>
     <div className="plot-pair" hidden={page !== 'validacion'}>
     <FitScatter fit={fit} />
-    <PredictionCheck fit={fit} validation={validation} rows={rows} allRows={allRows} pearson={pearson} basePearson={basePearson}
-      baseFit={baseFit} simplePair={simplePair} pearsonX={pearsonX} pearsonY={pearsonY} filterContext={filterContext} />
+    <PredictionCheck fit={fit} validation={validation} rows={rows} allRows={allRows} pearson={pearson}
+      baseFit={baseFit} pearsonX={pearsonX} filterContext={filterContext} />
     </div>
   </div>
 }
 
 export function RegressionCharts({
-  page, fit, validation, parishes, selected, toggleParish, rows, allRows, pearson, basePearson, baseFit, simplePair, pearsonX, pearsonY, filterContext,
+  page, fit, validation, parishes, selected, toggleParish, rows, allRows, pearson, baseFit, pearsonX, filterContext,
 }: {
   page: string; fit: Fit; validation: PredictionValidation; parishes: string[]; selected: string[]; toggleParish: (parish: string) => void
-  rows: Land[]; allRows: Land[]; pearson: Pearson; basePearson: Pearson | null; baseFit: ReturnType<typeof fitRegression> | null
-  simplePair: boolean; pearsonX: NumericField; pearsonY: NumericField; filterContext: FilterContext
+  rows: Land[]; allRows: Land[]; pearson: Pearson; baseFit: ReturnType<typeof fitRegression> | null
+  pearsonX: NumericField; filterContext: FilterContext
 }) {
   const [termIndex, setTermIndex] = useState(0)
   const index = Math.min(termIndex, fit.terms.length - 1)
@@ -469,15 +474,14 @@ export function RegressionCharts({
         <ParishPicker parishes={parishes} selected={selected} onToggle={toggleParish} name="Filtrar por parroquia desde el ajuste" /></div>
     </div>
     <ModelVisuals page={page} key={`${term.field}/${term.level ?? ''}`} fit={fit} term={term} symbol={symbol} validation={validation}
-      rows={rows} allRows={allRows} pearson={pearson} basePearson={basePearson} baseFit={baseFit} simplePair={simplePair}
-      pearsonX={pearsonX} pearsonY={pearsonY} filterContext={filterContext} />
+      rows={rows} allRows={allRows} pearson={pearson} baseFit={baseFit} pearsonX={pearsonX} filterContext={filterContext} />
     <div className="next-action">
       <span className="next-hint">{page === 'simulador-regresion' ? 'Siguiente paso: analiza cómo varía el error con θ₀ y θ₁'
         : page === 'funcion-costo' ? 'Siguiente paso: revisa la capacidad predictiva y conclusiones'
         : 'Explora los gráficos descriptivos o vuelve al inicio del análisis'}</span>
       <div className="next-buttons">
         {page === 'simulador-regresion' ? <>
-          <a href="#dispersion" className="button ghost">← Dispersión</a>
+          <a href="#dispersion" className="button ghost">← Dispersión y forma</a>
           <a href="#funcion-costo" className="button">Explorar la función de costo →</a>
         </> : page === 'funcion-costo' ? <>
           <a href="#simulador-regresion" className="button ghost">← Recta y residuos</a>

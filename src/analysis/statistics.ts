@@ -144,6 +144,76 @@ export function dispersion(values: number[]): DispersionStats {
   return { n, min, max, range, mean, median, q1, q3, iqr, variance, stdDev, cv, pearsonSkewness, skewness, kurtosis }
 }
 
+export interface HistogramBin { low: number; high: number; count: number }
+export interface Histogram {
+  bins: HistogramBin[]
+  overflow: { low: number; count: number } | null
+  width: number
+}
+
+// Clases de Sturges sobre [mín, P95]. Los valores por encima del P95 se agrupan en una clase abierta
+// para que la cola larga no comprima todas las barras en la primera clase.
+export function histogram(values: number[]): Histogram {
+  const ordered = sorted(values)
+  const n = ordered.length
+  if (!n) return { bins: [], overflow: null, width: 0 }
+  const min = ordered[0]
+  const max = ordered[n - 1]
+  const k = Math.min(10, Math.max(3, Math.ceil(1 + 3.322 * Math.log10(n))))
+  const p95 = quantile(ordered, 0.95) ?? max
+  const useOverflow = n >= 20 && p95 > min && p95 < max
+  const upper = useOverflow ? p95 : max
+  const width = upper > min ? (upper - min) / k : 1
+  const bins: HistogramBin[] = Array.from({ length: upper > min ? k : 1 }, (_, i) => ({
+    low: min + i * width, high: upper > min ? min + (i + 1) * width : max, count: 0,
+  }))
+  let overflowCount = 0
+  for (const value of ordered) {
+    if (useOverflow && value > upper) { overflowCount++; continue }
+    const index = upper > min ? Math.min(bins.length - 1, Math.floor((value - min) / width)) : 0
+    bins[index].count++
+  }
+  return { bins, overflow: useOverflow ? { low: upper, count: overflowCount } : null, width }
+}
+
+export type ExactMode = { kind: 'none' } | { kind: 'single'; value: number; count: number } | { kind: 'multi'; values: number[]; count: number }
+
+export interface CentralTendency {
+  n: number
+  mean: number | null
+  median: number | null
+  geometricMean: number | null
+  exactMode: ExactMode
+  modalClass: HistogramBin | null
+  groupedMode: number | null
+}
+
+export function centralTendency(values: number[]): CentralTendency {
+  const ordered = sorted(values)
+  const n = ordered.length
+  const base = describe(ordered)
+  const positive = ordered.every(v => v > 0)
+  const geometricMean = n && positive ? Math.exp(ordered.reduce((sum, v) => sum + Math.log(v) / n, 0)) : null
+  const frequencies = new Map<number, number>()
+  for (const value of ordered) frequencies.set(value, (frequencies.get(value) ?? 0) + 1)
+  const top = Math.max(0, ...frequencies.values())
+  const winners = [...frequencies.entries()].filter(([, count]) => count === top).map(([value]) => value)
+  const exactMode: ExactMode = top < 2 ? { kind: 'none' }
+    : winners.length === 1 ? { kind: 'single', value: winners[0], count: top } : { kind: 'multi', values: winners, count: top }
+  const { bins } = histogram(ordered)
+  let modalClass: HistogramBin | null = null
+  let groupedMode: number | null = null
+  if (bins.length) {
+    const index = bins.reduce((best, bin, i) => bin.count > bins[best].count ? i : best, 0)
+    modalClass = bins[index]
+    const d1 = bins[index].count - (bins[index - 1]?.count ?? 0)
+    const d2 = bins[index].count - (bins[index + 1]?.count ?? 0)
+    const width = modalClass.high - modalClass.low
+    groupedMode = d1 + d2 > 0 ? modalClass.low + (d1 / (d1 + d2)) * width : modalClass.low + width / 2
+  }
+  return { n, mean: base.mean, median: base.median, geometricMean, exactMode, modalClass, groupedMode }
+}
+
 export interface BoxStats {
   n: number
   min: number | null

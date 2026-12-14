@@ -112,15 +112,39 @@ export function StatisticalAnalysis({ rows, allRows, filterContext, rejected, pa
   }
 
   const firstStep = page === 'estadisticas'
-  const explanations: Record<string, string> = {
-    dispersion: 'Analiza la variabilidad de ambas variables con rango, varianza, desviación estándar y coeficiente de variación.',
-    'simulador-regresion': 'Mueve los controles para ver cómo cambia la recta. Un residuo positivo indica que el valor observado supera la estimación.',
-    'funcion-costo': 'El punto más bajo indica los parámetros que minimizan el error. Arrastra la superficie para girarla o usa las flechas del teclado.',
-    validacion: 'Compara el error de la recta con el de usar solo el promedio. Un error menor en datos reservados indica una mejor estimación en esta prueba.',
+  const sectionMeta: Record<string, { eyebrow: string; title: string; description: string }> = {
+    estadisticas: {
+      eyebrow: 'Relación entre variables',
+      title: studySelected ? 'Metraje y valor económico: correlación y modelo' : 'Correlación y regresión lineal',
+      description: studySelected
+        ? '¿Cuánto cambia el valor anunciado según la superficie del terreno?'
+        : 'Compara dos medidas o estudia otras explicativas con los filtros activos.',
+    },
+    dispersion: {
+      eyebrow: 'Tendencia central, dispersión y forma',
+      title: 'Medidas descriptivas y forma de los datos',
+      description: 'Explora dispersión, promedio, mediana, moda, asimetría, curtosis y percentiles sobre la selección activa.',
+    },
+    'simulador-regresion': {
+      eyebrow: 'Ajuste interactivo',
+      title: 'Recta de regresión y análisis de residuos',
+      description: 'Mueve los controles para ver cómo cambia la recta. Un residuo positivo indica que el valor observado supera la estimación.',
+    },
+    'funcion-costo': {
+      eyebrow: 'Optimización de parámetros',
+      title: 'Función de costo y superficie 3D (θ₀, θ₁)',
+      description: 'El punto más bajo indica los parámetros que minimizan el error. Arrastra la superficie para girarla o usa las flechas del teclado.',
+    },
+    validacion: {
+      eyebrow: 'Evaluación del modelo',
+      title: 'Capacidad predictiva y conclusiones',
+      description: 'Compara el error de la recta con el de usar solo el promedio. Un error menor en datos reservados indica una mejor estimación en esta prueba.',
+    },
   }
+  const meta = sectionMeta[page] ?? sectionMeta.estadisticas
   return <section className="model-section" aria-labelledby="model-title">
-    <SectionTitle id="model-title" eyebrow="Análisis de los terrenos" title={studySelected ? 'Metraje y valor económico' : 'Explora la relación entre variables'}
-      description={!firstStep ? explanations[page] ?? '' : studySelected ? '¿Cuánto cambia el valor anunciado según la superficie del terreno?' : 'Compara dos medidas o estudia otras explicativas con los filtros activos.'}
+    <SectionTitle id="model-title" eyebrow={meta.eyebrow} title={meta.title}
+      description={meta.description}
       action={!studySelected && <button type="button" className="button ghost small" onClick={() => update(initialAnalysis)}>Volver a metraje y precio</button>} />
     <div hidden={!firstStep}>
     {studySelected && <dl className="study-variables">
@@ -217,7 +241,7 @@ export function StatisticalAnalysis({ rows, allRows, filterContext, rejected, pa
     <div className="next-action">
       <span className="next-hint">Siguiente paso del análisis</span>
       <div className="next-buttons">
-        <a className="button" href="#dispersion">Ver medidas de dispersión →</a>
+        <a className="button" href="#dispersion">Ver dispersión, tendencia y forma →</a>
         {fit.ok && <a className="button ghost" href="#simulador-regresion">Probar la recta y ver los residuos →</a>}
       </div>
     </div>
@@ -227,8 +251,8 @@ export function StatisticalAnalysis({ rows, allRows, filterContext, rejected, pa
     </div>
     {!firstStep && page !== 'dispersion' && !fit.ok && <p className="model-warning card">{fit.message} <a href="#estadisticas">Revisar variables y modelo</a></p>}
     {fit.ok && validation ? <div hidden={firstStep || page === 'dispersion'}><RegressionCharts page={page} fit={fit} validation={validation}
-      rows={rows} allRows={allRows} pearson={pearson} basePearson={basePearson} baseFit={baseFit} simplePair={simplePair}
-      pearsonX={pearsonX} pearsonY={pearsonY} filterContext={filterContext}
+      rows={rows} allRows={allRows} pearson={pearson} baseFit={baseFit}
+      pearsonX={pearsonX} filterContext={filterContext}
       parishes={parishes} selected={selected} toggleParish={toggleParish} /></div>
       : !firstStep && page !== 'dispersion' && <p className="model-graphs-empty">Cuando la selección permita ajustar un modelo, aquí aparecerán la recta, las curvas de error y la superficie.</p>}
   </section>

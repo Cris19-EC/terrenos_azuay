@@ -1,9 +1,19 @@
 import type { FilterContext } from '../analysis/filters'
 import { integer, percent, statistic } from '../analysis/format'
 import { fitRegression, pearsonDescription, type Pearson } from '../analysis/regression'
-import { ChartConclusion } from './common'
+import { ChartConclusion, Details } from './common'
 
 type RegressionResult = ReturnType<typeof fitRegression>
+
+function explainR(r: number, xLabel: string, yLabel: string) {
+  const abs = Math.abs(r)
+  const dir = r >= 0 ? 'positiva' : 'negativa'
+  const move = r >= 0 ? 'subir' : 'bajar'
+  if (abs < 0.1) return `Prácticamente no hay relación lineal entre «${xLabel}» y «${yLabel}»: conocer una casi no ayuda a anticipar la otra con una recta.`
+  if (abs < 0.3) return `Tendencia lineal ${dir} débil: cuando sube «${xLabel}» tiende a ${move} «${yLabel}», pero con mucha dispersión alrededor de la recta.`
+  if (abs < 0.7) return `Tendencia lineal ${dir} moderada: «${xLabel}» explica una parte visible de cómo cambia «${yLabel}», aunque influyen otros factores.`
+  return `Tendencia lineal ${dir} fuerte: ambas variables se mueven de forma muy consistente a lo largo de la recta.`
+}
 
 function FilterBaselineComparison({
   pearson,
@@ -106,7 +116,7 @@ export function AssociationVisual({
             <circle cx={posR(pearson.r)} cy={34} r={5.8} fill={pearson.r >= 0 ? '#102b4e' : '#a5283e'} stroke="#ffffff" strokeWidth="1.8" />
             {filterContext.isFiltered && basePearson?.ok && (() => {
               const bx = posR(basePearson.r)
-              const lx = Math.min(Math.max(bx, 34), 326)
+              const lx = Math.min(Math.max(bx, 48), 312)
               return <g>
                 <line x1={bx} x2={bx} y1={18} y2={50} stroke="#4b5e74" strokeWidth="1.5" strokeDasharray="3 2" />
                 <text x={lx} y={13} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#4b5e74">Global ({statistic(basePearson.r)})</text>
@@ -119,9 +129,8 @@ export function AssociationVisual({
             <text x={mid} y={80} textAnchor="middle" fontSize="10" fill="#4b5e74">Casi nula</text>
             <text x={x1} y={80} textAnchor="end" fontSize="10" fill="#214d81" fontWeight="650">Positiva</text>
           </svg>
-          <p className="r-visual-note">
-            Mide dirección e intensidad lineal entre <strong>{pearsonXLabel}</strong> y <strong>{pearsonYLabel}</strong>.
-          </p>
+          <p className="r-visual-note">{explainR(pearson.r, pearsonXLabel, pearsonYLabel)}</p>
+          <p className="r-visual-subnote">r va de −1 a +1, mide solo relación lineal y no prueba causalidad.</p>
         </> : <p className="model-warning">{pearson.message}</p>}
       </div>
 
@@ -142,7 +151,7 @@ export function AssociationVisual({
             <rect x={x0} y={26} width={Math.max(fit.rSquared > 0 ? 4 : 0, fit.rSquared * width)} height={18} rx={6} fill="#102b4e" />
             {filterContext.isFiltered && baseFit?.ok && (() => {
               const bx = posR2(baseFit.rSquared)
-              const lx = Math.min(Math.max(bx, 40), 320)
+              const lx = Math.min(Math.max(bx, 48), 312)
               return <g>
                 <line x1={bx} x2={bx} y1={18} y2={50} stroke="#a5283e" strokeWidth="1.6" strokeDasharray="3 2" />
                 <text x={lx} y={13} textAnchor="middle" fontSize="9.5" fontWeight="700" fill="#a5283e">Global ({percent(baseFit.rSquared)})</text>
@@ -157,21 +166,31 @@ export function AssociationVisual({
             <text x={198} y={80} fontSize="10" fill="#4b5e74">Otros factores: {percent(1 - fit.rSquared)}</text>
           </svg>
           <p className="r-visual-note">
-            Proporción de la variación de <strong>{targetLabel}</strong> explicada por el modelo lineal activo.
+            La recta explica el <strong>{percent(fit.rSquared)}</strong> de la variación de <strong>{targetLabel}</strong>; el <strong>{percent(1 - fit.rSquared)}</strong> restante se debe a otros factores (parroquia, zona, servicios) o relación no lineal.
           </p>
+          <p className="r-visual-subnote">R² ajustado ({statistic(fit.adjustedR2)}) penaliza añadir variables que no mejoran realmente el ajuste.</p>
         </> : <p className="model-warning">{fit.message}</p>}
       </div>
     </div>
 
-    {!compact && (pearson.ok || fit.ok) && <ChartConclusion>
-      {fit.ok ? <>
-        Con el alcance <strong>{filterContext.label}</strong> ({integer(fit.n)} registros completos), el modelo explica el <strong>{percent(fit.rSquared)}</strong> de la variación de «{targetLabel}» y el <strong>{percent(1 - fit.rSquared)}</strong> restante depende de otros factores no incluidos o de relaciones no lineales.
-        <FilterBaselineComparison pearson={pearson} fit={fit} basePearson={basePearson} baseFit={baseFit} filterContext={filterContext} />
-        {fit.rSquared < 0.3 && ' Como R² está por debajo del 30 %, una recta global por sí sola tiene poder explicativo limitado: prueba desagregar por parroquia/zona o evaluar modelos no lineales.'}
-      </> : pearson.ok && <>
-        Con el alcance <strong>{filterContext.label}</strong> ({integer(pearson.n)} pares), se observa {pearsonDescription(pearson.r).toLowerCase()} (r = {statistic(pearson.r)}).
-        <FilterBaselineComparison pearson={pearson} fit={fit} basePearson={basePearson} baseFit={baseFit} filterContext={filterContext} />
-      </>}
-    </ChartConclusion>}
+    {!compact && (pearson.ok || fit.ok) && <>
+      <ChartConclusion>
+        {fit.ok ? <>
+          Con el alcance <strong>{filterContext.label}</strong> ({integer(fit.n)} registros válidos), el modelo explica el <strong>{percent(fit.rSquared)}</strong> de la variación de «{targetLabel}» y el <strong>{percent(1 - fit.rSquared)}</strong> restante depende de otros factores no incluidos o de relaciones no lineales.
+          <FilterBaselineComparison pearson={pearson} fit={fit} basePearson={basePearson} baseFit={baseFit} filterContext={filterContext} />
+          {fit.rSquared < 0.3 && ' Como R² está por debajo del 30 %, una recta global por sí sola tiene poder explicativo limitado: prueba desagregar por parroquia/zona o evaluar modelos no lineales.'}
+        </> : pearson.ok && <>
+          Con el alcance <strong>{filterContext.label}</strong> ({integer(pearson.n)} pares), se observa {pearsonDescription(pearson.r).toLowerCase()} (r = {statistic(pearson.r)}).
+          <FilterBaselineComparison pearson={pearson} fit={fit} basePearson={basePearson} baseFit={baseFit} filterContext={filterContext} />
+        </>}
+      </ChartConclusion>
+      <Details title="Guía rápida: cómo interpretar r, R² y la covarianza">
+        <ul className="guide-bullets">
+          <li><strong>Covarianza muestral:</strong> indica el sentido conjunto en que varían X e Y (positiva si suben juntas, negativa si van en sentidos opuestos), expresada en las unidades originales del producto.</li>
+          <li><strong>Correlación de Pearson (r):</strong> estandariza la covarianza entre −1 y +1 para eliminar unidades. Escala: |r| &lt; 0,10 casi nula · 0,10–0,29 débil · 0,30–0,69 moderada · ≥ 0,70 fuerte.</li>
+          <li><strong>Determinación (R²):</strong> porcentaje de la variabilidad de Y explicado por la recta (0 % a 100 %). En regresión simple se cumple exactamente R² = r². Referencia: &lt; 30 % limitado · 30–70 % moderado · ≥ 70 % alto.</li>
+        </ul>
+      </Details>
+    </>}
   </section>
 }
