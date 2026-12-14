@@ -80,3 +80,56 @@ export function efficientLands(candidates: Land[]) {
   }
   return result.sort(cheapestFirst)
 }
+
+export interface ComparableMetrics {
+  key: string
+  price: number
+  area: number
+  unitPrice: number
+  servicesRate: number
+  sewerRate: number
+  flatRate: number
+}
+
+export interface WeightedScore {
+  key: string
+  score: number | null
+  points: Record<Criterion, number>
+  topCriterion: Criterion | null
+}
+
+export function scoreComparison(items: ComparableMetrics[], weights: Weights): Map<string, WeightedScore> {
+  const fractions = normalizedWeights(weights)
+  const hasWeight = criteria.some(key => fractions[key] > 0)
+  const minMax = (pick: (item: ComparableMetrics) => number) => {
+    const vals = items.map(pick)
+    return [Math.min(...vals), Math.max(...vals)] as const
+  }
+  const priceBounds = items.length ? minMax(i => i.price) : ([0, 0] as const)
+  const unitBounds = items.length ? minMax(i => i.unitPrice) : ([0, 0] as const)
+  const areaBounds = items.length ? minMax(i => i.area) : ([0, 0] as const)
+
+  const result = new Map<string, WeightedScore>()
+  for (const item of items) {
+    const values: Weights = {
+      price: numericScore(item.price, ...priceBounds, false),
+      unitPrice: numericScore(item.unitPrice, ...unitBounds, false),
+      area: numericScore(item.area, ...areaBounds, true),
+      services: item.servicesRate,
+      sewer: item.sewerRate,
+      flat: item.flatRate,
+    }
+    const points = Object.fromEntries(criteria.map(key => [key, 100 * fractions[key] * values[key]])) as Weights
+    const sum = criteria.reduce((total, key) => total + points[key], 0)
+    const topCriterion = hasWeight
+      ? [...criteria].sort((a, b) => points[b] - points[a] || fractions[b] - fractions[a])[0]
+      : null
+    result.set(item.key, {
+      key: item.key,
+      score: hasWeight ? Number(Math.max(0, Math.min(100, sum)).toFixed(1)) : null,
+      points,
+      topCriterion,
+    })
+  }
+  return result
+}

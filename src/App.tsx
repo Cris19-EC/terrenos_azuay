@@ -175,6 +175,8 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
   const current = pages[view]
   const [panelsOpen, setPanelsOpen] = useState<Record<string, boolean>>({})
   const open = panelsOpen[current] ?? (current === 'explorar' && !window.matchMedia?.('(max-width: 760px)').matches)
+  const chooseProfile = (next: Exclude<ProfileId, 'custom'>) => { setProfile(next); setWeights(profiles[next].weights) }
+  const changeWeight = (key: Criterion, value: number) => { setProfile('custom'); setWeights(current => ({ ...current, [key]: value })) }
   const shared = { filters, setFilters: updateFilters, reset, onlyFavorites, clearFavorites: () => setOnlyFavorites(false) }
   const filterContext = useMemo(() => describeActiveFilters(filters, onlyFavorites), [filters, onlyFavorites])
   const filtered = filterContext.isFiltered
@@ -223,9 +225,7 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
       </div>
       <div hidden={pages.explore !== 'recomendaciones' || !records.length}>
         <Recommendations candidates={candidates} ranking={ranking} weights={weights} profile={profile} preferences={preferences} parishes={parishes} actions={actions}
-          setPreferences={updatePreferences}
-          chooseProfile={next => { setProfile(next); setWeights(profiles[next].weights) }}
-          changeWeight={(key: Criterion, value: number) => { setProfile('custom'); setWeights(current => ({ ...current, [key]: value })) }} />
+          setPreferences={updatePreferences} chooseProfile={chooseProfile} changeWeight={changeWeight} />
       </div>
       {compared.length > 0 && <div className="compare-dock-wrap">
         <a className="compare-dock button" href="#comparacion">
@@ -239,8 +239,9 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
         <LandPicker rows={records} selected={selectedRows} excluded={excluded} actions={actions} reset={reset}
           selectMany={keys => setCompared(keys.slice(0, rules.compareLimit))} />
         {selectedRows.length ? <>
-          <ComparisonFindings rows={selectedRows} filterContext={filterContext} />
-          <SideBySide rows={selectedRows} toggleCompare={actions.toggleCompare} />
+          <ComparisonFindings rows={selectedRows} filterContext={filterContext}
+            weights={weights} profile={profile} chooseProfile={chooseProfile} changeWeight={changeWeight} />
+          <SideBySide rows={selectedRows} toggleCompare={actions.toggleCompare} weights={weights} />
         </> : records.length > 0 && <CompareStarter rows={records}
           selectMany={keys => setCompared(keys.slice(0, rules.compareLimit))} toggleCompare={actions.toggleCompare} />}
       </div>
@@ -259,8 +260,9 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
           <ParishPicker parishes={parishes} selected={filters.parishes} onToggle={toggleParish}
             onAll={() => updateFilters({ parishes })} onClear={() => updateFilters({ parishes: [] })} name="Parroquias para comparar" />
         </section>
-        <ComparisonFindings groups={summaries} filterContext={filterContext} />
-        <ParishComparison groups={summaries} selected={filters.parishes} onToggle={toggleParish} />
+        <ComparisonFindings groups={summaries} filterContext={filterContext}
+          weights={weights} profile={profile} chooseProfile={chooseProfile} changeWeight={changeWeight} />
+        <ParishComparison groups={summaries} selected={filters.parishes} onToggle={toggleParish} weights={weights} />
       </div>
       {records.length > 0 && <div className="next-action">
         <span className="next-hint">¿Quieres ponderar precio, superficie y servicios?</span>

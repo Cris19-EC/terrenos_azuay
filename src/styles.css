@@ -666,8 +666,19 @@ figcaption p { font-size: 12px; color: var(--muted); }
 .compare-scope { font-size: 12px; color: var(--primary); font-weight: 680; margin-top: 2px; }
 .compare-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .compare-metric-tabs button { padding-inline: 12px; }
-.verdict-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0 4px; }
+.verdict-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0 4px; }
 .verdict-card { background: var(--canvas); border: 1px solid var(--line); border-top: 3px solid var(--primary); border-radius: 11px; padding: 10px 12px; display: grid; gap: 4px; align-content: start; }
+.verdict-card.is-winner { background: linear-gradient(180deg, #eef4fc, #f8fbff); border-color: #9eb9dc; border-top-color: var(--accent); }
+.verdict-card.is-winner .verdict-label { color: var(--accent); }
+.compare-weights { margin: 10px 0 4px; padding: 10px 12px; background: var(--canvas); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 10px; }
+.compare-weights-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; }
+.compare-weights-bar .profile-pills { padding-bottom: 0; }
+.compare-weights-label { font-size: 12.5px; font-weight: 740; color: var(--navy); }
+.compare-weights-toggle { margin-left: auto; }
+.weight-drawer { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }
+.weight-drawer-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; }
+.trade-badges { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.score-sub { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
 .verdict-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 740; color: var(--primary); text-transform: uppercase; letter-spacing: .04em; }
 .verdict-winner { font-size: 16px; color: var(--navy); font-variant-numeric: tabular-nums; }
 .verdict-detail { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
@@ -817,6 +828,7 @@ figcaption p { font-size: 12px; color: var(--muted); }
   .subnav a { padding-inline: 12px; font-size: 14px; }
   .metric-bar { grid-template-columns: 1fr auto; }
   .metric-bar .guide-track { grid-area: 2 / 1 / 3 / -1; }
+  .verdict-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 930px) {
   .header-inner { flex-wrap: wrap; padding-block: 7px 4px; gap: 5px; }
@@ -832,10 +844,11 @@ figcaption p { font-size: 12px; color: var(--muted); }
   .guide-selects { gap: 9px; }
   html { scroll-padding-top: 120px; }
   .weight-control { font-size: 13px; }
-  .dispersion-grid, .r-visual-grid, .verdict-grid, .starter-cards { grid-template-columns: minmax(0, 1fr); }
+  .dispersion-grid, .r-visual-grid, .starter-cards, .weight-drawer-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .overview-grid, .comparison-visual, .land-picker { grid-template-columns: minmax(0,1fr); }
+  .overview-grid, .comparison-visual, .land-picker, .verdict-grid { grid-template-columns: minmax(0,1fr); }
+  .compare-weights-toggle { margin-left: 0; }
   .dashboard { padding-block: 12px; }
   .hero { min-height: 0; }
   .hero-copy { padding: 20px; }

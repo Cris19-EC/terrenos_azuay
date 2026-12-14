@@ -1,8 +1,8 @@
 import { AlertTriangle, ArrowUpRight, Check, Download, GitCompareArrows, Heart, Ruler, Search, Tag, X } from 'lucide-react'
 import { useState, type CSSProperties } from 'react'
-import { copy, keyOf, parishStyle, rules } from '../config'
+import { copy, keyOf, parishStyle, rules, weightLabels, type Weights } from '../config'
 import { integer, meters, nameOrder, number, unit, usd } from '../analysis/format'
-import type { RankedLand } from '../analysis/recommend'
+import { scoreComparison, type RankedLand } from '../analysis/recommend'
 import type { Land } from '../types'
 import { exportLands } from '../data/csv'
 import { Empty, Dot, Location, Pagination, SectionTitle } from './common'
@@ -169,7 +169,7 @@ function StatusPill({ value, positive }: { value: string; positive: string }) {
   return <span className="status-pill" data-state={state}>{text}</span>
 }
 
-export function SideBySide({ rows, toggleCompare }: { rows: Land[]; toggleCompare: (key: string) => void }) {
+export function SideBySide({ rows, toggleCompare, weights }: { rows: Land[]; toggleCompare: (key: string) => void; weights: Weights }) {
   if (!rows.length) return null
   const multi = rows.length >= 2
   const bestPrice = Math.min(...rows.map(r => r.price))
@@ -178,6 +178,15 @@ export function SideBySide({ rows, toggleCompare }: { rows: Land[]; toggleCompar
   const samePrice = rows.every(r => r.price === bestPrice)
   const sameArea = rows.every(r => r.area === bestArea)
   const sameUnit = rows.every(r => r.unitPrice === bestUnit)
+
+  const weighted = scoreComparison(rows.map(r => ({
+    key: r.key, price: r.price, area: r.area, unitPrice: r.unitPrice,
+    servicesRate: r.services === 'Sí' ? 1 : 0, sewerRate: r.sewer === 'Sí' ? 1 : 0, flatRate: r.topography === 'Plano' ? 1 : 0,
+  })), weights)
+  const scoreValues = rows.map(r => weighted.get(r.key)?.score ?? null)
+  const hasScores = scoreValues.some(s => s !== null)
+  const bestScore = hasScores ? Math.max(...scoreValues.map(s => s ?? -Infinity)) : null
+  const sameScore = bestScore !== null && scoreValues.every(s => s === bestScore)
 
   const confirmedOf = (row: Land) => [row.services === 'Sí', row.sewer === 'Sí', row.topography === 'Plano'].filter(Boolean).length
 
@@ -242,6 +251,19 @@ export function SideBySide({ rows, toggleCompare }: { rows: Land[]; toggleCompar
               return <td key={row.key}>
                 <span>{count}/3 confirmadas</span>
                 <span className="mini-meter" aria-hidden="true"><span style={{ width: (count / 3) * 100 + '%' }} /></span>
+              </td>
+            })}
+          </tr>
+          <tr>
+            <th scope="row">Puntaje según tus pesos</th>
+            {rows.map(row => {
+              const info = weighted.get(row.key)
+              const win = multi && hasScores && !sameScore && bestScore !== null && info?.score === bestScore
+              return <td key={row.key} className={win ? 'cell-best' : undefined}>
+                <strong>{info?.score != null ? number(info.score) + '/100' : '—'}</strong>
+                {win && <span className="best-tag">Ganador</span>}
+                {info?.score != null && <span className="mini-meter" aria-hidden="true"><span style={{ width: info.score + '%' }} /></span>}
+                {info?.topCriterion && <small className="score-sub">Mayor aporte: {weightLabels[info.topCriterion]}</small>}
               </td>
             })}
           </tr>

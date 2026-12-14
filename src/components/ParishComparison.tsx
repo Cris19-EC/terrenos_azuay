@@ -1,7 +1,8 @@
 import { Download } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { copy, rules } from '../config'
+import { copy, rules, type Weights } from '../config'
 import { integer, nameOrder, number, percent } from '../analysis/format'
+import { scoreComparison } from '../analysis/recommend'
 import type { ParishSummary } from '../analysis/statistics'
 import { exportParishes } from '../data/csv'
 import { Dot, SectionTitle, SortMark } from './common'
@@ -13,20 +14,35 @@ type Column = {
   isBest?: (group: ParishSummary) => boolean
 }
 
-export function ParishComparison({ groups, selected, onToggle }: {
-  groups: ParishSummary[]; selected: string[]; onToggle: (parish: string) => void
+export function ParishComparison({ groups, selected, onToggle, weights }: {
+  groups: ParishSummary[]; selected: string[]; onToggle: (parish: string) => void; weights: Weights
 }) {
   const [sort, setSort] = useState({ index: 1, direction: 'desc' as 'asc' | 'desc' })
   const valid = groups.filter(row => row.count > 0)
   const comparable = valid.filter(row => row.count >= rules.minimumGroup)
   const pool = comparable.length >= 2 ? comparable : valid
 
+  const weighted = scoreComparison(
+    valid.filter(g => g.price.median !== null && g.area.median !== null && g.unit.median !== null).map(g => ({
+      key: g.name,
+      price: g.price.median!,
+      area: g.area.median!,
+      unitPrice: g.unit.median!,
+      servicesRate: g.services[0].ratio ?? 0,
+      sewerRate: g.services[1].ratio ?? 0,
+      flatRate: g.services[2].ratio ?? 0,
+    })),
+    weights,
+  )
+
   const minPrice = pool.length >= 2 ? Math.min(...pool.map(g => g.price.median ?? Infinity)) : null
   const maxArea = pool.length >= 2 ? Math.max(...pool.map(g => g.area.median ?? -Infinity)) : null
   const minUnit = pool.length >= 2 ? Math.min(...pool.map(g => g.unit.median ?? Infinity)) : null
+  const maxScore = pool.length >= 2 ? Math.max(...pool.map(g => weighted.get(g.name)?.score ?? -Infinity)) : null
   const tiedPrice = minPrice !== null && pool.every(g => g.price.median === minPrice)
   const tiedArea = maxArea !== null && pool.every(g => g.area.median === maxArea)
   const tiedUnit = minUnit !== null && pool.every(g => g.unit.median === minUnit)
+  const tiedScore = maxScore !== null && pool.every(g => weighted.get(g.name)?.score === maxScore)
   const inPool = (row: ParishSummary) => pool.some(g => g.name === row.name)
 
   const columns: Column[] = [
@@ -60,6 +76,18 @@ export function ParishComparison({ groups, selected, onToggle }: {
         <span className="mini-meter" aria-hidden="true"><span style={{ width: ((row.services[index].ratio ?? 0) * 100) + '%' }} /></span>
       </div> : '—',
     })),
+    {
+      label: 'Puntaje (/100)',
+      value: row => weighted.get(row.name)?.score ?? null,
+      render: row => {
+        const s = weighted.get(row.name)?.score ?? null
+        return s !== null ? <div className="table-meter-cell">
+          <strong>{number(s)}</strong>
+          <span className="mini-meter" aria-hidden="true"><span style={{ width: s + '%' }} /></span>
+        </div> : '—'
+      },
+      isBest: row => inPool(row) && !tiedScore && maxScore !== null && Number.isFinite(maxScore) && weighted.get(row.name)?.score === maxScore,
+    },
   ]
 
   const active = columns[sort.index]

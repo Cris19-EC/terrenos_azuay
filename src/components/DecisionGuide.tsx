@@ -1,12 +1,13 @@
-import { AlertCircle, ArrowRight, ChartNoAxesCombined, Check, CheckCircle2, GitCompareArrows, ListFilter, MapPinned, Ruler, SlidersHorizontal, Sparkles, Tag, Trash2, Wallet } from 'lucide-react'
+import { AlertCircle, ArrowRight, Award, ChartNoAxesCombined, Check, CheckCircle2, GitCompareArrows, ListFilter, MapPinned, Ruler, SlidersHorizontal, Sparkles, Tag, Trash2, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import type { FilterContext } from '../analysis/filters'
 import { nameOrder, integer, meters, number, percent, unit, usd } from '../analysis/format'
-import { bestUnitFirst, cheapestFirst } from '../analysis/recommend'
+import { bestUnitFirst, cheapestFirst, normalizedWeights, scoreComparison, type WeightedScore } from '../analysis/recommend'
 import { describe, type ParishSummary } from '../analysis/statistics'
-import { parishStyle, rules } from '../config'
+import { criteria, parishStyle, profiles, rules, weightLabels, type Criterion, type Weights } from '../config'
 import type { Land } from '../types'
 import type { LandActions } from './Lands'
+import type { ProfileId } from './Recommendations'
 import { Dot } from './common'
 
 const guide = [
@@ -100,14 +101,20 @@ export function ExploreFindings({ rows, actions }: { rows: Land[]; actions: Land
   </section>
 }
 
-type Measure = 'price' | 'area' | 'unitPrice'
-type Item = { key: string; name: string; parish: string; price: number; area: number; unitPrice: number; rows: Land[] }
+type Measure = 'score' | 'price' | 'area' | 'unitPrice'
+type NumericMeasure = 'price' | 'area' | 'unitPrice'
+type Item = {
+  key: string; name: string; parish: string; price: number; area: number; unitPrice: number
+  score: number; scored?: WeightedScore; rows: Land[]
+}
 const measures = {
+  score: { label: 'Tu puntaje (pesos)', format: (v: number) => number(v) + '/100', diff: 'de puntaje', direction: 'higher' },
   price: { label: 'Precio total', format: usd, diff: 'de precio', direction: 'lower' },
   area: { label: 'Superficie', format: meters, diff: 'de superficie', direction: 'higher' },
   unitPrice: { label: 'Costo por m²', format: unit, diff: 'de costo por m²', direction: 'lower' },
 } as const
 const keys = Object.keys(measures) as Measure[]
+const numericKeys: NumericMeasure[] = ['price', 'area', 'unitPrice']
 
 function confirmedCount(row: Land) {
   return [row.services === 'Sí', row.sewer === 'Sí', row.topography === 'Plano'].filter(Boolean).length
@@ -133,11 +140,11 @@ function differences(items: Item[], key: Measure) {
   const fmt = measures[key].format
   if (fmt(high[key]) === fmt(low[key])) return 'Todas las opciones coinciden en ' + fmt(low[key]) + ' a la precisión mostrada.'
   return 'Entre ' + low.name + ' (' + fmt(low[key]) + ') y ' + high.name + ' (' + fmt(high[key]) +
-    ') hay ' + fmt(high[key] - low[key]) + ' de diferencia.'
+    ') hay ' + (key === 'score' ? number(high[key] - low[key]) + ' puntos' : fmt(high[key] - low[key])) + ' de diferencia.'
 }
 
-function compareFacts(item: Item, baselines: Record<Measure, number>, grouped: boolean) {
-  const terms = keys.flatMap(key => {
+function compareFacts(item: Item, baselines: Record<NumericMeasure, number>, grouped: boolean) {
+  const terms = numericKeys.flatMap(key => {
     const offset = item[key] - baselines[key]
     if (Math.abs(offset) < .005) return []
     const better = measures[key].direction === 'higher' ? offset > 0 : offset < 0
@@ -168,25 +175,48 @@ function compareFacts(item: Item, baselines: Record<Measure, number>, grouped: b
   }
 }
 
-export function ComparisonFindings({ rows, groups, filterContext }: { rows?: Land[]; groups?: ParishSummary[]; filterContext?: FilterContext }) {
-  const [measure, setMeasure] = useState<Measure>('price')
+export function ComparisonFindings({
+  rows, groups, filterContext, weights, profile, chooseProfile, changeWeight,
+}: {
+  rows?: Land[]; groups?: ParishSummary[]; filterContext?: FilterContext
+  weights: Weights; profile: ProfileId
+  chooseProfile: (profile: Exclude<ProfileId, 'custom'>) => void
+  changeWeight: (key: Criterion, value: number) => void
+}) {
+  const [measure, setMeasure] = useState<Measure>('score')
   const [summary, setSummary] = useState<'median' | 'mean'>('median')
+  const [showWeights, setShowWeights] = useState(false)
   const grouped = !!groups
-  const items: Item[] = groups ? groups.filter(g => g.count > 0).map(g => ({
-    key: g.name, name: g.name, parish: g.name, price: g.price[summary]!, area: g.area[summary]!, unitPrice: g.unit[summary]!, rows: g.lands,
+  const rawItems = groups ? groups.filter(g => g.count > 0).map(g => ({
+    key: g.name, name: g.name, parish: g.name, price: g.price[summary]!, area: g.area[summary]!, unitPrice: g.unit[summary]!,
+    servicesRate: g.services[0].ratio ?? 0, sewerRate: g.services[1].ratio ?? 0, flatRate: g.services[2].ratio ?? 0, rows: g.lands,
   })) : (rows ?? []).map(row => ({
     key: row.key, name: 'ID ' + row.id + ((rows ?? []).some(r => r.id === row.id && r.key !== row.key) ? ' · fila ' + row.row : ''),
-    parish: row.parish, price: row.price, area: row.area, unitPrice: row.unitPrice, rows: [row],
+    parish: row.parish, price: row.price, area: row.area, unitPrice: row.unitPrice,
+    servicesRate: row.services === 'Sí' ? 1 : 0, sewerRate: row.sewer === 'Sí' ? 1 : 0, flatRate: row.topography === 'Plano' ? 1 : 0, rows: [row],
   }))
-  if (!items.length) return null
-  const fmt = measures[measure].format
-  const direction = measures[measure].direction
-  const sortedItems = [...items].sort((a, b) => direction === 'lower' ? a[measure] - b[measure] : b[measure] - a[measure])
-  const high = Math.max(...items.map(row => row[measure]))
-  const bestVal = direction === 'lower' ? Math.min(...items.map(r => r[measure])) : Math.max(...items.map(r => r[measure]))
-  const allEqual = items.every(r => r[measure] === bestVal)
-  const baselines = Object.fromEntries(keys.map(key => [key, describe(items.map(row => row[key])).median])) as Record<Measure, number>
+  if (!rawItems.length) return null
 
+  const fractions = normalizedWeights(weights)
+  const hasWeight = criteria.some(key => fractions[key] > 0)
+  const weightedMap = scoreComparison(rawItems, weights)
+  const items: Item[] = rawItems.map(item => {
+    const scored = weightedMap.get(item.key)
+    return { ...item, score: scored?.score ?? 0, scored }
+  })
+
+  const activeMeasure: Measure = measure === 'score' && !hasWeight ? 'price' : measure
+  const fmt = measures[activeMeasure].format
+  const direction = measures[activeMeasure].direction
+  const sortedItems = [...items].sort((a, b) => direction === 'lower' ? a[activeMeasure] - b[activeMeasure] : b[activeMeasure] - a[activeMeasure])
+  const high = activeMeasure === 'score' ? 100 : Math.max(...items.map(row => row[activeMeasure]))
+  const bestVal = direction === 'lower' ? Math.min(...items.map(r => r[activeMeasure])) : Math.max(...items.map(r => r[activeMeasure]))
+  const allEqual = items.every(r => r[activeMeasure] === bestVal)
+  const baselines = Object.fromEntries(numericKeys.map(key => [key, describe(items.map(row => row[key])).median])) as Record<NumericMeasure, number>
+
+  const topScored = [...items].sort((a, b) => b.score - a.score || cheapestFirst(a.rows[0], b.rows[0]))[0]
+  const lowScored = [...items].sort((a, b) => a.score - b.score)[0]
+  const topTwo = [...criteria].sort((a, b) => fractions[b] - fractions[a]).filter(k => fractions[k] > 0).slice(0, 2)
   const lowPrice = items.reduce((a, b) => a.price <= b.price ? a : b)
   const highPrice = items.reduce((a, b) => a.price >= b.price ? a : b)
   const lowArea = items.reduce((a, b) => a.area <= b.area ? a : b)
@@ -195,11 +225,14 @@ export function ComparisonFindings({ rows, groups, filterContext }: { rows?: Lan
   const highUnit = items.reduce((a, b) => a.unitPrice >= b.unitPrice ? a : b)
 
   const summaryName = summary === 'median' ? 'medianas' : 'promedios'
-  const legend = grouped
-    ? (summary === 'median'
-      ? 'La mediana evita que pocos terrenos muy caros o enormes distorsionen la comparación.'
-      : 'El promedio incluye todos los valores extremos; la tabla inferior conserva las medianas.')
-    : 'Ordenados de mejor a mayor costo/menor espacio según la métrica elegida.'
+  const profileLabel = profile === 'custom' ? 'Personalizado' : profiles[profile].label
+  const legend = activeMeasure === 'score'
+    ? `Puntaje ponderado (0 a 100) según tu perfil «${profileLabel}». Mueve los pesos para ver cómo cambia el ganador.`
+    : grouped
+      ? (summary === 'median'
+        ? 'La mediana evita que pocos terrenos muy caros o enormes distorsionen la comparación.'
+        : 'El promedio incluye todos los valores extremos; la tabla inferior conserva las medianas.')
+      : 'Ordenados de mejor a mayor costo/menor espacio según la métrica elegida.'
 
   return <section className="card findings compare-findings" data-testid={grouped ? 'parish-findings' : 'land-findings'}>
     <div className="overview-title">
@@ -213,15 +246,57 @@ export function ComparisonFindings({ rows, groups, filterContext }: { rows?: Lan
           <button type="button" aria-pressed={summary === 'mean'} onClick={() => setSummary('mean')}>Promedio</button>
         </div>}
         <div className="panel-tabs compare-metric-tabs" role="group" aria-label="Comparar por">
-          {keys.map(key => <button key={key} type="button" aria-pressed={measure === key} onClick={() => setMeasure(key)}>
+          {keys.map(key => <button key={key} type="button" disabled={key === 'score' && !hasWeight}
+            aria-pressed={activeMeasure === key} onClick={() => setMeasure(key)}>
             {measures[key].label}
           </button>)}
         </div>
       </div>
     </div>
+
+    <div className="compare-weights" aria-label="Pesos de prioridad para comparar">
+      <div className="compare-weights-bar">
+        <span className="compare-weights-label">Tus prioridades:</span>
+        <div className="profile-pills" role="group" aria-label="Perfiles de peso">
+          {(Object.keys(profiles) as Exclude<ProfileId, 'custom'>[]).map(key => <button type="button" className="button ghost small"
+            key={key} aria-pressed={profile === key} onClick={() => { chooseProfile(key); setMeasure('score') }}>
+            {profiles[key].label}
+          </button>)}
+          {profile === 'custom' && <span className="custom-tag">Personalizado</span>}
+        </div>
+        <button type="button" className="button ghost small compare-weights-toggle" aria-expanded={showWeights}
+          onClick={() => setShowWeights(v => !v)}>
+          <SlidersHorizontal size={15} aria-hidden="true" /> {showWeights ? 'Ocultar pesos' : 'Ajustar pesos'}
+        </button>
+      </div>
+      {showWeights && <div className="weight-drawer">
+        <div className="weight-drawer-grid">
+          {criteria.map(key => <label key={key} className="weight-control">
+            <span>{weightLabels[key]}</span>
+            <input aria-label={'Peso de ' + weightLabels[key] + ' en comparación'} type="range" min={0} max={100} value={weights[key]}
+              onChange={event => { changeWeight(key, Number(event.target.value)); setMeasure('score') }} />
+            <output title={'Peso ingresado: ' + weights[key]}>{percent(fractions[key])}</output>
+          </label>)}
+        </div>
+        {!hasWeight && <p className="field-error">Asigna peso a al menos un criterio para calcular el puntaje ponderado.</p>}
+        <p className="model-sample">
+          Media ponderada: Puntaje = Σ(peso efectivo × desempeño del criterio). Si todos los pesos son iguales, equivale al promedio simple. Se sincroniza con <a href="#recomendaciones">Mis prioridades</a>.
+        </p>
+      </div>}
+    </div>
+
     <p>{legend}</p>
 
     {items.length >= 2 && <div className="verdict-grid" aria-label="Resumen de ganadores por criterio">
+      <article className="verdict-card is-winner">
+        <span className="verdict-label"><Award size={15} aria-hidden="true" /> Mejor según tus pesos</span>
+        <strong className="verdict-winner">{hasWeight ? `${topScored.name} · ${number(topScored.score)}/100` : 'Sin pesos activos'}</strong>
+        <p className="verdict-detail">
+          {hasWeight && topScored.scored?.topCriterion
+            ? `Perfil ${profileLabel}: mayor aporte en ${weightLabels[topScored.scored.topCriterion].toLowerCase()} (+${number(topScored.scored.points[topScored.scored.topCriterion])} pts).`
+            : 'Ajusta algún peso arriba para calcular un ganador.'}
+        </p>
+      </article>
       <article className="verdict-card">
         <span className="verdict-label"><Wallet size={15} aria-hidden="true" /> Menor desembolso</span>
         <strong className="verdict-winner">{lowPrice.name} · {usd(lowPrice.price)}</strong>
@@ -252,30 +327,37 @@ export function ComparisonFindings({ rows, groups, filterContext }: { rows?: Lan
     </div>}
 
     <div className="comparison-visual">
-      <figure aria-label={measures[measure].label + (grouped ? ' por parroquia' : ' por terreno')}>
+      <figure aria-label={measures[activeMeasure].label + (grouped ? ' por parroquia' : ' por terreno')}>
         {sortedItems.map(row => {
-          const isBest = items.length > 1 && !allEqual && row[measure] === bestVal
-          const delta = items.length > 1 && !allEqual && !isBest && bestVal > 0
-            ? direction === 'lower'
-              ? `+${integer(((row[measure] - bestVal) / bestVal) * 100)} %`
-              : `−${integer(((bestVal - row[measure]) / bestVal) * 100)} %`
+          const isBest = items.length > 1 && !allEqual && row[activeMeasure] === bestVal
+          const delta = items.length > 1 && !allEqual && !isBest
+            ? activeMeasure === 'score'
+              ? `−${number(bestVal - row.score)} pts`
+              : bestVal > 0
+                ? direction === 'lower'
+                  ? `+${integer(((row[activeMeasure] - bestVal) / bestVal) * 100)} %`
+                  : `−${integer(((bestVal - row[activeMeasure]) / bestVal) * 100)} %`
+                : null
             : null
           return <div className="metric-bar" key={row.key}>
             <span>
               <Dot parish={row.parish} />{row.name}{grouped && <small> (n = {row.rows.length})</small>}
               {isBest && <em className="bar-win-badge">Mejor</em>}
             </span>
-            <Bar value={row[measure]} maximum={high} parish={row.parish} />
-            <strong>{fmt(row[measure])}{delta && <small className="bar-delta">{delta}</small>}</strong>
+            <Bar value={row[activeMeasure]} maximum={high} parish={row.parish} />
+            <strong>{fmt(row[activeMeasure])}{delta && <small className="bar-delta">{delta}</small>}</strong>
           </div>
         })}
       </figure>
       <div className="comparison-reading" aria-live="polite">
-        <h3>Lectura clave · {measures[measure].label}{grouped ? ' (' + summaryName + ')' : ''}</h3>
-        {items.length > 1 ? <>
-          <p>{differences(items, measure)}</p>
-          <p><strong>Contrapeso:</strong> {measures[measure === 'area' ? 'price' : 'area'].label}. {differences(items, measure === 'area' ? 'price' : 'area')}</p>
-        </> : <p>{items[0].name} registra {fmt(items[0][measure])}. {grouped ? 'Elige otra parroquia con resultados para comparar.' : 'Agrega otro terreno para comparar.'}</p>}
+        <h3>Lectura clave · {measures[activeMeasure].label}{grouped && activeMeasure !== 'score' ? ' (' + summaryName + ')' : ''}</h3>
+        {items.length > 1 ? activeMeasure === 'score' ? <>
+          <p><strong>{topScored.name}</strong> lidera con {number(topScored.score)}/100{topTwo.length ? ` al priorizar ${topTwo.map(k => weightLabels[k].toLowerCase() + ' (' + percent(fractions[k]) + ')').join(' y ')}` : ''}.</p>
+          <p><strong>Contrapeso:</strong> {lowScored.name} queda en {number(lowScored.score)}/100 (diferencia de {number(topScored.score - lowScored.score)} puntos).</p>
+        </> : <>
+          <p>{differences(items, activeMeasure)}</p>
+          <p><strong>Contrapeso:</strong> {measures[activeMeasure === 'area' ? 'price' : 'area'].label}. {differences(items, activeMeasure === 'area' ? 'price' : 'area')}</p>
+        </> : <p>{items[0].name} registra {fmt(items[0][activeMeasure])}. {grouped ? 'Elige otra parroquia con resultados para comparar.' : 'Agrega otro terreno para comparar.'}</p>}
       </div>
     </div>
 
@@ -287,7 +369,10 @@ export function ComparisonFindings({ rows, groups, filterContext }: { rows?: Lan
         return <article className="trade-card" key={item.key}>
           <div className="trade-card-head">
             <span><Dot parish={item.parish} /><strong>{item.name}</strong></span>
-            <span className="trade-badge">{info.badge}</span>
+            <span className="trade-badges">
+              {hasWeight && <span className="trade-badge">{number(item.score)}/100</span>}
+              <span className="trade-badge">{info.badge}</span>
+            </span>
           </div>
           <p className="trade-point is-pro"><CheckCircle2 size={15} aria-hidden="true" /><span>{info.positive}</span></p>
           <p className="trade-point is-con"><AlertCircle size={15} aria-hidden="true" /><span>{info.caution}</span></p>
