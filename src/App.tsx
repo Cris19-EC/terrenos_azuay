@@ -18,6 +18,7 @@ import { Recommendations, type ProfileId } from './components/Recommendations'
 import { Quality } from './components/Quality'
 import { ParishPicker } from './components/common'
 import { CompareStarter, Overview, ExploreFindings, LandPicker, ComparisonFindings } from './components/DecisionGuide'
+import { SiteAssistant } from './components/SiteAssistant'
 
 const sections = {
   summary: { title: 'Resumen', icon: House, pages: { resumen: 'Resumen' } },
@@ -123,9 +124,9 @@ function useFavorites(dataset: Dataset) {
   return { favorites, toggleFavorite: (key: string) => setFavorites(current => toggle(current, key)) }
 }
 
-function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAnalysis }: {
+function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAnalysis, onNavigate }: {
   dataset: Dataset; geo: Geography | null; geoError: boolean; route: Route
-  analysisSelection: AnalysisSelection; updateAnalysis: (change: Partial<AnalysisSelection>) => void
+  analysisSelection: AnalysisSelection; updateAnalysis: (change: Partial<AnalysisSelection>) => void; onNavigate: (hash: string) => void
 }) {
   const [filters, setFilters] = useState(emptyFilters)
   const [preferences, setPreferences] = useState(emptyPreferences)
@@ -290,6 +291,19 @@ function Dashboard({ dataset, geo, geoError, route, analysisSelection, updateAna
         </div>
       </div>
     </div>
+    <SiteAssistant
+      allRecords={dataset.records}
+      records={records}
+      summaries={summaries}
+      allSummaries={allSummaries}
+      ranking={ranking}
+      parishes={parishes}
+      filterContext={filterContext}
+      onApplyFilters={patch => { setOnlyFavorites(false); setFilters({ ...emptyFilters(), ...patch }) }}
+      onResetFilters={reset}
+      onSelectCompare={keys => setCompared(keys.slice(0, rules.compareLimit))}
+      onNavigate={onNavigate}
+    />
   </>
 }
 
@@ -312,6 +326,14 @@ export default function App() {
     window.addEventListener('hashchange', sync)
     return () => window.removeEventListener('hashchange', sync)
   }, [])
+
+  function navigateTo(hash: string) {
+    const normalized = hash.startsWith('#') ? hash : `#${hash}`
+    const next = fromHash(route, normalized)
+    if (window.location.hash !== normalized) window.history.pushState(null, '', normalized)
+    setRoute(next)
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
 
   function navigate(event: MouseEvent<HTMLElement>) {
     if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -387,7 +409,7 @@ export default function App() {
     <main id="contenido" className="dashboard" tabIndex={-1} onClick={navigate}>
       {upload.message && <div className={'file-status' + (upload.error ? ' is-error' : '')} role={upload.error ? 'alert' : 'status'}>{upload.message}</div>}
       {dataset ? <Dashboard key={dataset.fingerprint} dataset={dataset} geo={geo} geoError={geoError} route={route}
-        analysisSelection={analysisSelection} updateAnalysis={change => setAnalysisSelection(current => ({ ...current, ...change }))} />
+        analysisSelection={analysisSelection} updateAnalysis={change => setAnalysisSelection(current => ({ ...current, ...change }))} onNavigate={navigateTo} />
         : <div className="card initial-status" role={initialError ? 'alert' : 'status'}>{initialError || 'Cargando la base de terrenos…'}</div>}
       <div className="source-row">
         <span><Layers size={15} aria-hidden="true" /> {dataset ? dataset.label + ' · ' + dataset.sheet : 'Base de terrenos'}</span>
