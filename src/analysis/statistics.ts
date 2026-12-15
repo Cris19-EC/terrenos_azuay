@@ -179,6 +179,7 @@ export interface CentralTendency {
   mean: number | null
   median: number | null
   geometricMean: number | null
+  harmonicMean: number | null
   exactMode: ExactMode
   modalClass: HistogramBin | null
   groupedMode: number | null
@@ -190,6 +191,8 @@ export function centralTendency(values: number[]): CentralTendency {
   const base = describe(ordered)
   const positive = ordered.every(v => v > 0)
   const geometricMean = n && positive ? Math.exp(ordered.reduce((sum, v) => sum + Math.log(v) / n, 0)) : null
+  const reciprocalSum = n && positive ? ordered.reduce((sum, v) => sum + 1 / v, 0) : 0
+  const harmonicMean = n && positive && reciprocalSum > 0 ? n / reciprocalSum : null
   const frequencies = new Map<number, number>()
   for (const value of ordered) frequencies.set(value, (frequencies.get(value) ?? 0) + 1)
   const top = Math.max(0, ...frequencies.values())
@@ -207,7 +210,7 @@ export function centralTendency(values: number[]): CentralTendency {
     const width = modalClass.high - modalClass.low
     groupedMode = d1 + d2 > 0 ? modalClass.low + (d1 / (d1 + d2)) * width : modalClass.low + width / 2
   }
-  return { n, mean: base.mean, median: base.median, geometricMean, exactMode, modalClass, groupedMode }
+  return { n, mean: base.mean, median: base.median, geometricMean, harmonicMean, exactMode, modalClass, groupedMode }
 }
 
 export interface BoxStats {

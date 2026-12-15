@@ -139,14 +139,19 @@ function CentralShapeCard({ item }: { item: VariableSummary }) {
         <small>Centro robusto (50 % debajo)</small>
       </div>
       <div>
-        <dt>Clase modal / Moda</dt>
-        <dd>{central.modalClass ? `${fmtCompact(central.modalClass.low)}–${fmtCompact(central.modalClass.high)} ${unit}` : '—'}</dd>
-        <small>{formatExactMode(central.exactMode, unit)}</small>
-      </div>
-      <div>
-        <dt>Media geométrica</dt>
+        <dt>Media geométrica (G)</dt>
         <dd>{fmtStat(central.geometricMean)} {unit}</dd>
         <small>Escala multiplicativa</small>
+      </div>
+      <div>
+        <dt>Media armónica (H)</dt>
+        <dd>{fmtStat(central.harmonicMean)} {unit}</dd>
+        <small>Razones y tasas (exige xᵢ &gt; 0)</small>
+      </div>
+      <div className="metric-wide">
+        <dt>Clase modal / Moda</dt>
+        <dd>{central.modalClass ? `${fmtCompact(central.modalClass.low)}–${fmtCompact(central.modalClass.high)} ${unit}` : '—'}</dd>
+        <small>{formatExactMode(central.exactMode, unit)}{central.groupedMode !== null ? ` · Agrupada: ${fmtStat(central.groupedMode)} ${unit}` : ''}</small>
       </div>
     </dl>
     <div className="shape-strip" aria-label={`Medidas de forma de ${item.label}`}>
@@ -163,7 +168,7 @@ function CentralShapeCard({ item }: { item: VariableSummary }) {
     </div>
     <p className="model-sample">
       {gapRatio !== null && gapRatio > 1.15
-        ? `La media (${fmtStat(central.mean)} ${unit}) supera ampliamente a la mediana (${fmtStat(central.median)} ${unit}) por efecto de valores altos en la cola derecha, por lo que la mediana y la media geométrica (${fmtStat(central.geometricMean)} ${unit}) describen mejor el lote típico.`
+        ? `La media (${fmtStat(central.mean)} ${unit}) supera ampliamente a la mediana (${fmtStat(central.median)} ${unit}) por efecto de valores altos en la cola derecha, por lo que la mediana, la media geométrica (${fmtStat(central.geometricMean)} ${unit}) y la armónica (${fmtStat(central.harmonicMean)} ${unit}; H ≤ G ≤ x̄) describen mejor el lote típico.`
         : gapRatio !== null && gapRatio < 0.85
           ? `La media (${fmtStat(central.mean)} ${unit}) queda por debajo de la mediana (${fmtStat(central.median)} ${unit}) por efecto de valores bajos en la cola izquierda, por lo que la mediana describe mejor el lote típico.`
           : `La media (${fmtStat(central.mean)} ${unit}) y la mediana (${fmtStat(central.median)} ${unit}) se mantienen cercanas en esta selección.`}
@@ -501,6 +506,7 @@ export function DispersionPanel({
             { label: 'Mediana (Q₂)', render: item => fmtStat(item.central.median), align: 'right' },
             { label: 'Moda ag.', render: item => fmtStat(item.central.groupedMode), align: 'right' },
             { label: 'Media geom.', render: item => fmtStat(item.central.geometricMean), align: 'right' },
+            { label: 'Media arm.', render: item => fmtStat(item.central.harmonicMean), align: 'right' },
             { label: 'Q₁', render: item => fmtStat(item.stats.q1), align: 'right' },
             { label: 'Q₃', render: item => fmtStat(item.stats.q3), align: 'right' },
             { label: 'RIC', render: item => fmtStat(item.stats.iqr), align: 'right' },
@@ -515,7 +521,7 @@ export function DispersionPanel({
           <Details title="Fórmulas y criterio metodológico (NA ≠ 0)">
             <ul>
               <li><strong>Ausencia de datos (NA ≠ 0):</strong> los registros con «Sin dato» o valores ausentes se excluyen del cálculo y nunca se rellenan con 0, porque 0 sí es un dato y alteraría la media, la varianza y el CV.</li>
-              <li><strong>Tendencia central:</strong> Media aritmética x̄ = Σxᵢ/n; Mediana = valor central (50 %); Moda = valor o clase más frecuente (puede no existir en datos continuos sin agrupar o ser multimodal; la moda agrupada aplica Czuber sobre clases de Sturges hasta P₉₅ para evitar que los extremos aplasten el histograma); Media geométrica = (∏xᵢ)^(1/n), útil en escalas asimétricas positivas.</li>
+              <li><strong>Tendencia central:</strong> Media aritmética x̄ = Σxᵢ/n; Mediana = valor central (50 %); Moda = valor o clase más frecuente (puede no existir en datos continuos sin agrupar o ser multimodal; la moda agrupada aplica Czuber sobre clases de Sturges hasta P₉₅ para evitar que los extremos aplasten el histograma); Media geométrica = (∏xᵢ)^(1/n), útil en escalas asimétricas positivas; Media armónica H = n / Σ(1/xᵢ), útil en razones y tasas (como USD/m²) y válida solo cuando todos los valores son positivos (sin ceros).</li>
               <li><strong>Dispersión:</strong> Rango = máx − mín; Varianza muestral s² = Σ(xᵢ − x̄)²/(n − 1); Desviación estándar s = √s²; CV = (s/x̄)×100 % (&lt; 15 % indica datos muy controlados y homogéneos).</li>
               <li><strong>Forma:</strong> Asimetría de Pearson Aₛ = 3(x̄ − Mediana)/s; Asimetría por momentos (sin ajuste muestral) g₁ = Σ(xᵢ − x̄)³ / (n · s³); Curtosis (exceso sin ajuste muestral) g₂ = [Σ(xᵢ − x̄)⁴ / (n · s⁴)] − 3 (≈ 0 mesocúrtica; &gt; 0 leptocúrtica; &lt; 0 platicúrtica).</li>
             </ul>
